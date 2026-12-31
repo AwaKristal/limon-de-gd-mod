@@ -1,13 +1,16 @@
 {
 	"geode": "6.2.0",
 	"gd": {
-		"win": "2.2091"
+		"win": "2.2091",
+		"mac": "2.2091",
+		"ios": "2.2091",
+		"android": "2.2091"
 	},
 	"version": "v1.0.0",
 	"id": "awakristal.limon_de_gd",
 	"name": "Limon de GD",
 	"developer": "awakristal",
-	"description": "Who needs demons when you got limones?",
+	"description": "Limon de Geometry Dash demon list, leaderboards, players, and GDDL integration.",
 	"repository": "https://awakristal.github.io/limon-de-gd/",
 	"settings": {
 		"ui-mode": {
