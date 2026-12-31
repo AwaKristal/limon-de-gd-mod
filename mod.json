@@ -11,14 +11,5 @@
 	"name": "Limon de GD",
 	"developer": "awakristal",
 	"description": "Limon de Geometry Dash demon list, leaderboards, players, and GDDL integration.",
-	"repository": "https://awakristal.github.io/limon-de-gd/",
-	"settings": {
-		"ui-mode": {
-			"type": "string",
-			"name": "UI Mode",
-			"description": "Switch between Web-style (default) and GD Native UI.",
-			"default": "web",
-			"one-of": ["web", "gd"]
-		}
-	}
+	"repository": "https://awakristal.github.io/limon-de-gd/"
 }
