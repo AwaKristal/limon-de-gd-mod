@@ -847,8 +847,8 @@ class LimonPopup : public Popup {
         m_optionMenu->removeAllChildren();
         if (m_tab == 0) {
             char const* names[4] = {"All", "Top 3", "Top 5", "Top 10"};
-            float x[4] = {254, 298, 346, 400};
-            float w[4] = {34, 40, 40, 46};
+            float x[4] = {245, 294, 347, 400};
+            float w[4] = {42, 48, 48, 52};
             for (int i = 0; i < 4; ++i) {
                 auto btn = makeButton(m_optionMenu, names[i], 0.35f, {x[i], 212}, this,
                     menu_selector(LimonPopup::onFilter),
@@ -856,14 +856,14 @@ class LimonPopup : public Popup {
                 shrink(btn, w[i], 20.f);
             }
         } else if (m_tab == 1) {
-            auto points = makeButton(m_optionMenu, "Points", 0.4f, {275, 212}, this,
+            auto points = makeButton(m_optionMenu, "Points", 0.4f, {270, 212}, this,
                 menu_selector(LimonPopup::onBoard),
                 m_byBeaten ? "GJ_button_04.png" : "GJ_button_02.png", 0);
-            shrink(points, 62.f, 20.f);
-            auto beaten = makeButton(m_optionMenu, "Levels Beaten", 0.4f, {368, 212}, this,
+            shrink(points, 70.f, 20.f);
+            auto beaten = makeButton(m_optionMenu, "Levels Beaten", 0.4f, {365, 212}, this,
                 menu_selector(LimonPopup::onBoard),
                 m_byBeaten ? "GJ_button_02.png" : "GJ_button_04.png", 1);
-            shrink(beaten, 100.f, 20.f);
+            shrink(beaten, 110.f, 20.f);
         }
     }
 
