@@ -1,5 +1,4 @@
 #include <Geode/Geode.hpp>
-#include <Geode/modify/MenuSearchLayer.hpp>
 #include <Geode/utils/web.hpp>
 #include <algorithm>
 #include <cmath>
