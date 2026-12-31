@@ -16,6 +16,7 @@ using namespace geode::prelude;
 
 namespace {
     constexpr auto WEBSITE_URL = "https://awakristal.github.io/limon-de-gd/";
+    constexpr auto GDDL_BUTTON_URL = "https://i.ibb.co/SDrMFNFv/GDDL.png";
     constexpr auto LEVELS_URL =
         "https://firestore.googleapis.com/v1/projects/limon-de-geometry-dash/databases/(default)/documents/levels?pageSize=300"
         "&mask.fieldPaths=rank&mask.fieldPaths=points&mask.fieldPaths=title&mask.fieldPaths=creator&mask.fieldPaths=verifier&mask.fieldPaths=victors&mask.fieldPaths=levelId&mask.fieldPaths=gddlTier&mask.fieldPaths=showcaseUrl";
@@ -790,6 +791,8 @@ class LimonPopup : public Popup {
 
     async::TaskHolder<web::WebResponse> m_levelsTask;
     async::TaskHolder<web::WebResponse> m_usersTask;
+    async::TaskHolder<web::WebResponse> m_gddlImageTask;
+    CCMenuItemSpriteExtra* m_gddlPlaceholder = nullptr;
     CCMenuItemSpriteExtra* m_tabs[3] = {};
     CCMenu* m_optionMenu = nullptr;
     CCNode* m_content = nullptr;
@@ -813,14 +816,56 @@ class LimonPopup : public Popup {
 
         float x[3] = {0.2f, 0.5f, 0.8f};
         for (int i = 0; i < 3; ++i) {
-            m_tabs[i] = makeButton(m_buttonMenu, TABS[i], 0.58f, {size.width * x[i], 241},
+            m_tabs[i] = makeButton(m_buttonMenu, TABS[i], 0.63f, {size.width * x[i], 241},
                 this, menu_selector(LimonPopup::onTab), "GJ_button_01.png", i);
-            shrink(m_tabs[i], 115.f, 22.f);
+            shrink(m_tabs[i], 128.f, 24.f);
         }
-        makeButton(m_buttonMenu, "GDDL", 0.5f, {size.width - 145, 26},
+        m_gddlPlaceholder = makeButton(m_buttonMenu, "GDDL", 0.40f, {size.width - 145, 26},
             this, menu_selector(LimonPopup::onGddl), "GJ_button_01.png");
-        makeButton(m_buttonMenu, "Website", 0.5f, {size.width - 60, 26},
+        shrink(m_gddlPlaceholder, 66.f, 24.f);
+
+        auto website = makeButton(m_buttonMenu, "Website", 0.42f, {size.width - 60, 26},
             this, menu_selector(LimonPopup::onWebsite));
+        shrink(website, 94.f, 24.f);
+
+        auto request = web::WebRequest();
+        m_gddlImageTask.spawn(request.get(GDDL_BUTTON_URL), [this, size](web::WebResponse res) {
+            if (!res.ok()) return;
+            auto data = res.data();
+            if (data.empty()) return;
+
+            auto image = new CCImage();
+            if (!image->initWithImageData(data.data(), static_cast<int>(data.size()))) {
+                image->release();
+                return;
+            }
+
+            auto texture = new CCTexture2D();
+            if (!texture->initWithImage(image)) {
+                image->release();
+                texture->release();
+                return;
+            }
+            image->release();
+            texture->autorelease();
+
+            auto sprite = CCSprite::createWithTexture(texture);
+            if (!sprite) return;
+
+            auto spriteSize = sprite->getContentSize();
+            float scale = std::min(66.f / std::max(spriteSize.width, 1.f),
+                                   24.f / std::max(spriteSize.height, 1.f));
+            sprite->setScale(scale);
+
+            auto imageButton = CCMenuItemSpriteExtra::create(
+                sprite, this, menu_selector(LimonPopup::onGddl));
+            imageButton->setPosition({size.width - 145, 26});
+            if (m_gddlPlaceholder) {
+                m_gddlPlaceholder->removeFromParent();
+                m_gddlPlaceholder = nullptr;
+            }
+            m_buttonMenu->addChild(imageButton);
+        });
 
         m_search = TextInput::create(300.f, "Search...");
         m_search->setScale(0.68f);
