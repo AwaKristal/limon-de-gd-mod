@@ -14,7 +14,7 @@ namespace {
     constexpr auto LOGO_URL = "https://i.ibb.co/PSRC1PD/Espeakbrodal.jpg";
     constexpr auto LEVELS_URL =
         "https://firestore.googleapis.com/v1/projects/limon-de-geometry-dash/databases/(default)/documents/levels?pageSize=300"
-        "&mask.fieldPaths=rank&mask.fieldPaths=points&mask.fieldPaths=title&mask.fieldPaths=creator&mask.fieldPaths=verifier&mask.fieldPaths=victors&mask.fieldPaths=levelId&mask.fieldPaths=gddlTier";
+        "&mask.fieldPaths=rank&mask.fieldPaths=points&mask.fieldPaths=title&mask.fieldPaths=creator&mask.fieldPaths=verifier&mask.fieldPaths=victors&mask.fieldPaths=levelId&mask.fieldPaths=gddlTier&mask.fieldPaths=showcaseUrl";
     constexpr auto USERS_URL =
         "https://firestore.googleapis.com/v1/projects/limon-de-geometry-dash/databases/(default)/documents/users?pageSize=300"
         "&mask.fieldPaths=username&mask.fieldPaths=bio&mask.fieldPaths=passedLevels&mask.fieldPaths=levelRecords";
@@ -79,7 +79,7 @@ namespace {
     struct Level {
         int rank = 9999;
         int points = -1;
-        std::string title, creator, verifier, victors, levelId, tier;
+        std::string title, creator, verifier, victors, levelId, tier, showcase;
     };
 
     struct Player {
@@ -167,6 +167,7 @@ namespace {
             l.victors = getString(f, "victors");
             l.levelId = trim(getString(f, "levelId"));
             l.tier = getString(f, "gddlTier");
+            l.showcase = trim(getString(f, "showcaseUrl"));
             if (!l.title.empty()) store.levels.push_back(l);
         }
         std::sort(store.levels.begin(), store.levels.end(), [](Level const& a, Level const& b) {
@@ -212,17 +213,129 @@ namespace {
         parent->addChild(label, 1);
     }
 
-    CCScale9Sprite* makeCard(float width, float height, bool highlight) {
-        auto bg = CCScale9Sprite::create("square02_small.png");
-        bg->setContentSize({width, height});
-        bg->setColor(highlight ? ccColor3B{26, 58, 46} : ccColor3B{18, 28, 44});
-        bg->setOpacity(205);
-        return bg;
+    CCMenuItemSpriteExtra* makeButton(CCMenu* menu, char const* text, float scale, CCPoint pos,
+                                      CCObject* target, SEL_MenuHandler selector,
+                                      char const* bg = "GJ_button_01.png", int tag = 0) {
+        auto btn = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create(text, "bigFont.fnt", bg, scale), target, selector);
+        btn->setPosition(pos);
+        btn->setTag(tag);
+        menu->addChild(btn);
+        return btn;
+    }
+
+    struct Row {
+        std::string title, subtitle, value;
+    };
+
+    // Lista estilo GD. pos = esquina de abajo a la izquierda
+    void addList(CCNode* parent, std::vector<Row> const& rows, CCPoint pos, float width,
+                 float viewHeight, CCObject* target = nullptr, SEL_MenuHandler onView = nullptr) {
+        float rowH = 36;
+        float contentHeight = std::max(viewHeight, rows.size() * rowH);
+
+        auto frame = CCLayerColor::create({114, 63, 31, 255}, width + 6, viewHeight + 6);
+        frame->setPosition(pos - ccp(3, 3));
+        parent->addChild(frame);
+
+        auto scroll = ScrollLayer::create({width, viewHeight});
+        // ScrollLayer viene anclado al centro; asi se posiciona desde la esquina
+        scroll->ignoreAnchorPointForPosition(true);
+        scroll->setPosition(pos);
+        scroll->m_contentLayer->setContentSize({width, contentHeight});
+
+        for (size_t i = 0; i < rows.size(); ++i) {
+            ccColor4B color = i % 2 == 0 ? ccColor4B{161, 88, 44, 255} : ccColor4B{194, 114, 62, 255};
+            auto row = CCLayerColor::create(color, width, rowH);
+            row->setPosition({0, contentHeight - (i + 1) * rowH});
+
+            float right = onView ? width - 62 : width - 10;
+            float titleWidth = rows[i].value.empty() ? right - 10 : width * 0.52f;
+            bool twoLines = !rows[i].subtitle.empty();
+            addLabel(row, rows[i].title, "bigFont.fnt", 0.45f, titleWidth,
+                {10, twoLines ? 23.f : 18.f}, {0.f, 0.5f});
+            if (twoLines) {
+                addLabel(row, rows[i].subtitle, "goldFont.fnt", 0.36f, titleWidth, {10, 9}, {0.f, 0.5f});
+            }
+            if (!rows[i].value.empty()) {
+                addLabel(row, rows[i].value, "goldFont.fnt", 0.5f, width * 0.25f, {right, 18}, {1.f, 0.5f});
+            }
+            if (onView) {
+                auto menu = CCMenu::create();
+                menu->setPosition({0, 0});
+                makeButton(menu, "View", 0.42f, {width - 30, 18}, target, onView,
+                    "GJ_button_01.png", static_cast<int>(i));
+                row->addChild(menu);
+            }
+            scroll->m_contentLayer->addChild(row);
+        }
+        parent->addChild(scroll);
+        scroll->scrollToTop();
     }
 }
 
+// Lista completa (victors, niveles pasados, records)
+class FullListPopup : public Popup {
+public:
+    static FullListPopup* create(std::string const& title, std::vector<std::string> const& lines) {
+        auto ret = new FullListPopup();
+        if (ret->init(360.f, 260.f, "GJ_square01.png")) {
+            ret->setTitle(title);
+            std::vector<Row> rows;
+            for (size_t i = 0; i < lines.size(); ++i) {
+                rows.push_back({fmt::format("{}. {}", i + 1, lines[i]), "", ""});
+            }
+            addList(ret->m_mainLayer, rows, {25, 22}, 310, 190);
+            ret->autorelease();
+            return ret;
+        }
+        delete ret;
+        return nullptr;
+    }
+};
+
+class ShowcasePopup : public Popup {
+    std::string m_url;
+
+    void buildContent() {
+        this->setTitle("Level Showcase");
+        if (m_url.empty()) {
+            addLabel(m_mainLayer, "This level does not have a showcase yet.",
+                "bigFont.fnt", 0.45f, 330, {190, 95});
+            return;
+        }
+        addLabel(m_mainLayer, "In-game video is not supported.", "bigFont.fnt", 0.45f, 330, {190, 135});
+        addLabel(m_mainLayer, "Use the YouTube Link to watch it:", "goldFont.fnt", 0.6f, 330, {190, 110});
+        addLabel(m_mainLayer, m_url, "bigFont.fnt", 0.35f, 330, {190, 82});
+        makeButton(m_buttonMenu, "Open YouTube", 0.6f, {135, 35},
+            this, menu_selector(ShowcasePopup::onOpen), "GJ_button_06.png");
+        makeButton(m_buttonMenu, "Copy Link", 0.6f, {275, 35},
+            this, menu_selector(ShowcasePopup::onCopy));
+    }
+
+    void onOpen(CCObject*) { web::openLinkInBrowser(m_url); }
+    void onCopy(CCObject*) {
+        utils::clipboard::write(m_url);
+        Notification::create("Link copied!", NotificationIcon::Success)->show();
+    }
+
+public:
+    static ShowcasePopup* create(std::string const& url) {
+        auto ret = new ShowcasePopup();
+        ret->m_url = url;
+        if (ret->init(380.f, 200.f, "GJ_square01.png")) {
+            ret->buildContent();
+            ret->autorelease();
+            return ret;
+        }
+        delete ret;
+        return nullptr;
+    }
+};
+
 class LevelDetailPopup : public Popup {
     Level m_level;
+    std::vector<std::string> m_victors;
 
     void buildContent() {
         this->setTitle(fmt::format("#{} {}", m_level.rank, m_level.title));
@@ -232,49 +345,47 @@ class LevelDetailPopup : public Popup {
         addLabel(m_mainLayer, fmt::format("{} pts   |   Tier: {}", m_level.points,
             m_level.tier.empty() ? "N/A" : m_level.tier),
             "goldFont.fnt", 0.6f, size.width - 40, {cx, 202});
-        addLabel(m_mainLayer, fmt::format("Published by: {}   |   Verified by: {}",
-            m_level.creator, m_level.verifier),
-            "chatFont.fnt", 0.7f, size.width - 40, {cx, 178});
+        addLabel(m_mainLayer, fmt::format("By {}  -  Verified by {}", m_level.creator, m_level.verifier),
+            "bigFont.fnt", 0.42f, size.width - 40, {cx, 182});
         if (!m_level.levelId.empty()) {
             addLabel(m_mainLayer, "ID: " + m_level.levelId,
-                "chatFont.fnt", 0.7f, size.width - 40, {cx, 160});
+                "bigFont.fnt", 0.35f, size.width - 40, {cx, 164});
         }
-        addLabel(m_mainLayer, "Victors", "goldFont.fnt", 0.55f, 200, {cx, 140});
+        addLabel(m_mainLayer, "Victors", "goldFont.fnt", 0.65f, 200, {cx, 142});
 
-        std::vector<std::string> victors;
         for (auto const& entry : utils::string::split(m_level.victors, ",")) {
             auto name = trim(entry.substr(entry.find(':') + 1));
             auto k = keyOf(name);
-            if (!k.empty() && k != "none" && k != "ninguno") victors.push_back(name);
+            if (!k.empty() && k != "none" && k != "ninguno") m_victors.push_back(name);
         }
-        if (victors.empty()) {
-            addLabel(m_mainLayer, "None", "chatFont.fnt", 0.7f, 200, {cx, 118});
+        if (m_victors.empty()) {
+            addLabel(m_mainLayer, "None yet", "bigFont.fnt", 0.4f, 200, {cx, 118});
         }
-        size_t shown = std::min<size_t>(victors.size(), 8);
+        size_t shown = std::min<size_t>(m_victors.size(), 8);
         for (size_t i = 0; i < shown; ++i) {
             float x = size.width * (i % 2 == 0 ? 0.28f : 0.72f);
-            float y = 118.f - (i / 2) * 15.f;
-            addLabel(m_mainLayer, fmt::format("{}. {}", i + 1, victors[i]),
-                "chatFont.fnt", 0.65f, size.width * 0.4f, {x, y});
+            float y = 122.f - (i / 2) * 17.f;
+            addLabel(m_mainLayer, fmt::format("{}. {}", i + 1, m_victors[i]),
+                "bigFont.fnt", 0.38f, size.width * 0.4f, {x, y});
         }
-        if (victors.size() > shown) {
-            addLabel(m_mainLayer, fmt::format("+{} more", victors.size() - shown),
-                "chatFont.fnt", 0.55f, 100, {cx, 55});
+        if (m_victors.size() > shown) {
+            makeButton(m_buttonMenu, fmt::format("+{} more", m_victors.size() - shown).c_str(), 0.4f,
+                {cx, 52}, this, menu_selector(LevelDetailPopup::onVictors), "GJ_button_04.png");
         }
 
-        if (isNumber(m_level.levelId)) {
-            auto copy = CCMenuItemSpriteExtra::create(
-                ButtonSprite::create("Copy ID", "goldFont.fnt", "GJ_button_01.png", 0.7f),
+        bool hasId = isNumber(m_level.levelId);
+        makeButton(m_buttonMenu, "Showcase", 0.55f, {size.width * (hasId ? 0.2f : 0.35f), 24},
+            this, menu_selector(LevelDetailPopup::onShowcase), "GJ_button_03.png");
+        makeButton(m_buttonMenu, "GDDL", 0.55f, {size.width * (hasId ? 0.5f : 0.65f), 24},
+            this, menu_selector(LevelDetailPopup::onGddl), "GJ_button_02.png");
+        if (hasId) {
+            makeButton(m_buttonMenu, "Copy ID", 0.55f, {size.width * 0.8f, 24},
                 this, menu_selector(LevelDetailPopup::onCopy));
-            copy->setPosition({size.width * 0.32f, 28});
-            m_buttonMenu->addChild(copy);
         }
-        auto gddl = CCMenuItemSpriteExtra::create(
-            ButtonSprite::create("GDDL", "goldFont.fnt", "GJ_button_02.png", 0.7f),
-            this, menu_selector(LevelDetailPopup::onGddl));
-        gddl->setPosition({size.width * (isNumber(m_level.levelId) ? 0.68f : 0.5f), 28});
-        m_buttonMenu->addChild(gddl);
     }
+
+    void onShowcase(CCObject*) { ShowcasePopup::create(m_level.showcase)->show(); }
+    void onVictors(CCObject*) { FullListPopup::create("Victors", m_victors)->show(); }
 
     void onCopy(CCObject*) {
         utils::clipboard::write(m_level.levelId);
@@ -304,17 +415,25 @@ public:
 class PlayerProfilePopup : public Popup {
     Player m_player;
 
-    void addColumn(std::string const& title, std::vector<std::string> const& lines, float x) {
-        addLabel(m_mainLayer, title, "goldFont.fnt", 0.55f, 180, {x, 168});
-        if (lines.empty()) addLabel(m_mainLayer, "None", "chatFont.fnt", 0.65f, 180, {x, 144});
-        size_t shown = std::min<size_t>(lines.size(), 7);
+    std::vector<std::string> m_records;
+
+    void addColumn(std::string const& title, std::vector<std::string> const& lines, float x, int tag) {
+        addLabel(m_mainLayer, title, "goldFont.fnt", 0.65f, 180, {x, 168});
+        if (lines.empty()) addLabel(m_mainLayer, "None yet", "bigFont.fnt", 0.4f, 180, {x, 144});
+        size_t shown = std::min<size_t>(lines.size(), 6);
         for (size_t i = 0; i < shown; ++i) {
-            addLabel(m_mainLayer, lines[i], "chatFont.fnt", 0.65f, 180, {x, 144.f - i * 16.f});
+            addLabel(m_mainLayer, lines[i], "bigFont.fnt", 0.38f, 180, {x, 146.f - i * 17.f});
         }
         if (lines.size() > shown) {
-            addLabel(m_mainLayer, fmt::format("+{} more", lines.size() - shown),
-                "chatFont.fnt", 0.55f, 180, {x, 26});
+            makeButton(m_buttonMenu, fmt::format("+{} more", lines.size() - shown).c_str(), 0.45f,
+                {x, 28}, this, menu_selector(PlayerProfilePopup::onMore), "GJ_button_01.png", tag);
         }
+    }
+
+    void onMore(CCObject* sender) {
+        bool beaten = sender->getTag() == 0;
+        FullListPopup::create(beaten ? "Beaten Levels" : "Records",
+            beaten ? m_player.beaten : m_records)->show();
     }
 
     void buildContent() {
@@ -324,16 +443,15 @@ class PlayerProfilePopup : public Popup {
 
         addLabel(m_mainLayer, fmt::format("Beaten: {}  |  Records: {}  |  {} pts",
             m_player.beaten.size(), m_player.progress.size(), m_player.totalPoints),
-            "goldFont.fnt", 0.6f, size.width - 40, {cx, 214});
+            "goldFont.fnt", 0.65f, size.width - 40, {cx, 214});
         addLabel(m_mainLayer, m_player.bio.empty() ? "No bio yet." : m_player.bio,
-            "chatFont.fnt", 0.65f, size.width - 40, {cx, 192});
+            "bigFont.fnt", 0.38f, size.width - 40, {cx, 192});
 
-        std::vector<std::string> records;
         for (auto const& r : m_player.progress) {
-            records.push_back(fmt::format("{} ({}%)", r.title, r.percentage));
+            m_records.push_back(fmt::format("{} ({}%)", r.title, r.percentage));
         }
-        this->addColumn("Beaten Levels", m_player.beaten, size.width * 0.27f);
-        this->addColumn("Records", records, size.width * 0.73f);
+        this->addColumn("Beaten Levels", m_player.beaten, size.width * 0.27f, 0);
+        this->addColumn("Records", m_records, size.width * 0.73f, 1);
     }
 
 public:
@@ -366,7 +484,7 @@ class LimonPopup : public Popup {
     CCMenuItemSpriteExtra* addButton(CCMenu* menu, char const* text, float scale,
                                      CCPoint pos, SEL_MenuHandler selector, int tag = 0) {
         auto btn = CCMenuItemSpriteExtra::create(
-            ButtonSprite::create(text, "goldFont.fnt", "GJ_button_01.png", scale), this, selector);
+            ButtonSprite::create(text, "bigFont.fnt", "GJ_button_01.png", scale), this, selector);
         btn->setPosition(pos);
         btn->setTag(tag);
         menu->addChild(btn);
@@ -439,7 +557,7 @@ class LimonPopup : public Popup {
     void render() {
         m_content->removeAllChildren();
         for (int i = 0; i < 3; ++i) {
-            m_tabs[i]->setNormalImage(ButtonSprite::create(TABS[i], "goldFont.fnt",
+            m_tabs[i]->setNormalImage(ButtonSprite::create(TABS[i], "bigFont.fnt",
                 i == m_tab ? "GJ_button_02.png" : "GJ_button_01.png", 0.62f));
         }
         m_boardMenu->setVisible(m_tab == 1);
@@ -455,12 +573,13 @@ class LimonPopup : public Popup {
         };
         if (!ready) return message(failed ? "Could not load. Try again." : "Loading...");
 
-        std::vector<std::pair<std::string, std::string>> rows;
+        std::vector<Row> rows;
         if (m_tab == 0) {
             for (auto const& l : store.levels) {
-                auto tier = l.tier.empty() ? "" : fmt::format(" [T{}]", l.tier);
-                rows.emplace_back(fmt::format("#{} {}{}", l.rank, l.title, tier),
-                    fmt::format("{} pts", l.points));
+                auto sub = fmt::format("By {}", l.creator);
+                if (!l.tier.empty()) sub += fmt::format("  -  Tier {}", l.tier);
+                rows.push_back({fmt::format("#{} {}", l.rank, l.title), sub,
+                    fmt::format("{} pts", l.points)});
             }
         } else {
             m_shownPlayers = store.players;
@@ -481,46 +600,19 @@ class LimonPopup : public Popup {
             for (size_t i = 0; i < m_shownPlayers.size(); ++i) {
                 auto const& p = m_shownPlayers[i];
                 if (m_tab == 1) {
-                    rows.emplace_back(fmt::format("#{} {}", i + 1, p.username),
-                        m_byBeaten ? fmt::format("{} beaten", p.beaten.size())
-                                   : fmt::format("{} pts", p.totalPoints));
+                    rows.push_back({fmt::format("#{} {}", i + 1, p.username),
+                        fmt::format("{} beaten", p.beaten.size()),
+                        m_byBeaten ? "" : fmt::format("{} pts", p.totalPoints)});
                 } else {
-                    rows.emplace_back(p.username,
-                        fmt::format("{} beaten / {} rec", p.beaten.size(), p.progress.size()));
+                    rows.push_back({p.username,
+                        fmt::format("{} beaten  -  {} records", p.beaten.size(), p.progress.size()), ""});
                 }
             }
         }
         if (rows.empty()) return message("Nothing here yet.");
 
-        float width = size.width - 50;
-        float viewHeight = 156;
-        float rowH = 34;
-        float contentHeight = std::max(viewHeight, rows.size() * rowH);
-
-        auto frame = CCLayerColor::create({114, 63, 31, 255}, width + 6, viewHeight + 6);
-        frame->setPosition({22, 53});
-        m_content->addChild(frame);
-
-        auto scroll = ScrollLayer::create({width, viewHeight});
-        scroll->setPosition({25, 56});
-        scroll->m_contentLayer->setContentSize({width, contentHeight});
-
-        for (size_t i = 0; i < rows.size(); ++i) {
-            ccColor4B color = i % 2 == 0 ? ccColor4B{161, 88, 44, 255} : ccColor4B{194, 114, 62, 255};
-            auto row = CCLayerColor::create(color, width, rowH);
-            row->setPosition({0, contentHeight - (i + 1) * rowH});
-            addLabel(row, rows[i].first, "bigFont.fnt", 0.45f, width * 0.55f, {10, 17}, {0.f, 0.5f});
-            addLabel(row, rows[i].second, "goldFont.fnt", 0.45f, width * 0.24f, {width - 62, 17}, {1.f, 0.5f});
-
-            auto menu = CCMenu::create();
-            menu->setPosition({0, 0});
-            this->addButton(menu, "View", 0.45f, {width - 30, 17},
-                menu_selector(LimonPopup::onRow), static_cast<int>(i));
-            row->addChild(menu);
-            scroll->m_contentLayer->addChild(row);
-        }
-        m_content->addChild(scroll);
-        scroll->scrollToTop();
+        addList(m_content, rows, {25, 56}, size.width - 50, 156,
+            this, menu_selector(LimonPopup::onRow));
     }
 
     void onRow(CCObject* sender) {
@@ -558,7 +650,7 @@ class $modify(LimonSearchLayer, LevelSearchLayer) {
 
         auto icon = CCNode::create();
         icon->setContentSize({36, 36});
-        auto fallback = ButtonSprite::create("L", "goldFont.fnt", "GJ_button_01.png", 0.8f);
+        auto fallback = ButtonSprite::create("L", "bigFont.fnt", "GJ_button_01.png", 0.8f);
         fallback->setPosition({18, 18});
         icon->addChild(fallback);
         m_fields->m_icon = icon;
