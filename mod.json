@@ -1,0 +1,21 @@
+{
+	"geode": "6.2.0",
+	"gd": {
+		"win": "2.2081"
+	},
+	"version": "v1.0.0",
+	"id": "awakristal.limon_de_gd",
+	"name": "Limon de GD",
+	"developer": "awakristal",
+	"description": "Who needs demons when you got limones?",
+	"repository": "https://awakristal.github.io/limon-de-gd/",
+	"settings": {
+		"ui-mode": {
+			"type": "string",
+			"name": "UI Mode",
+			"description": "Switch between Web-style (default) and GD Native UI.",
+			"default": "web",
+			"one-of": ["web", "gd"]
+		}
+	}
+}
