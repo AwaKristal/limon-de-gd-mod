@@ -46,14 +46,18 @@ namespace {
 
     bool loadSavedLogo() {
         if (g_logo) return true;
-        auto data = utils::file::readBinary(logoPath());
+        auto path = logoPath().string();
+        auto data = utils::file::readBinary(path.c_str());
         return data.isOk() && setLogo(data.unwrap());
     }
 
     void saveLogo(web::WebResponse& res) {
         if (!res.ok()) return;
         auto data = res.data();
-        if (setLogo(data)) (void)utils::file::writeBinary(logoPath(), data);
+        if (setLogo(data)) {
+            auto path = logoPath().string();
+            (void)utils::file::writeBinary(path.c_str(), data);
+        }
     }
 
     void placeLogo(CCNode* icon) {
