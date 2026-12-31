@@ -573,9 +573,12 @@ class LevelDetailPopup : public Popup {
         actions.push_back({"GDDL", "GJ_button_01.png", menu_selector(LevelDetailPopup::onGddl)});
         float slot = size.width / actions.size();
         for (size_t i = 0; i < actions.size(); ++i) {
-            auto btn = makeButton(m_buttonMenu, actions[i].text, 0.55f, {slot * (i + 0.5f), 22},
-                this, actions[i].selector, actions[i].bg);
-            shrink(btn, slot - 10, 25.f);
+            auto btn = CCMenuItemSpriteExtra::create(
+                ButtonSprite::create(actions[i].text, 110, true, "bigFont.fnt", actions[i].bg, 32.f, 0.8f),
+                this, actions[i].selector);
+            btn->setPosition({slot * (i + 0.5f), 23});
+            m_buttonMenu->addChild(btn);
+            shrink(btn, slot - 16, 34.f);
         }
     }
 
