@@ -7,6 +7,7 @@
 #include <Geode/utils/base64.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <map>
 #include <string>
 #include <vector>
@@ -60,7 +61,7 @@ namespace {
         auto spr = CCSprite::createWithTexture(g_logo);
         auto s = spr->getContentSize();
         spr->setScale(36.f / std::max({s.width, s.height, 1.f}));
-        spr->setPosition({18, 18});
+        spr->setPosition(icon->getContentSize() / 2);
         icon->addChild(spr);
     }
 
@@ -1009,20 +1010,6 @@ public:
         }
         delete ret;
         return nullptr;
-    }
-};
-
-class $modify(LimonMenuLayer, MenuLayer) {
-    bool init() {
-        if (!MenuLayer::init()) return false;
-        if (!loadSavedLogo()) {
-            static async::TaskHolder<web::WebResponse> task;
-            auto req = web::WebRequest();
-            task.spawn(req.get(LOGO_URL), [](web::WebResponse res) {
-                saveLogo(res);
-            });
-        }
-        return true;
     }
 };
 
