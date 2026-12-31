@@ -29,7 +29,7 @@ namespace {
     constexpr auto LOGO_URL = "https://i.ibb.co/7JgfGqR3/boton-LDGD.png";
     CCTexture2D* g_logo = nullptr;
 
-    std::filesystem::path logoPath() {
+    auto logoPath() {
         return Mod::get()->getSaveDir() / fmt::format("logo-{}.png", std::hash<std::string>{}(LOGO_URL));
     }
 
@@ -46,8 +46,7 @@ namespace {
 
     bool loadSavedLogo() {
         if (g_logo) return true;
-        auto path = logoPath().string();
-        auto data = utils::file::readBinary(path.c_str());
+        auto data = utils::file::readBinary(logoPath());
         return data.isOk() && setLogo(data.unwrap());
     }
 
@@ -55,8 +54,7 @@ namespace {
         if (!res.ok()) return;
         auto data = res.data();
         if (setLogo(data)) {
-            auto path = logoPath().string();
-            (void)utils::file::writeBinary(path.c_str(), data);
+            (void)utils::file::writeBinary(logoPath(), data);
         }
     }
 
