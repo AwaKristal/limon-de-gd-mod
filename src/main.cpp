@@ -225,6 +225,27 @@ namespace {
         return btn;
     }
 
+    // "<  Page 1/2  >"  (solo sale si hay mas de una pagina)
+    void addPager(CCNode* parent, CCMenu* menu, int page, int pages, CCPoint pos,
+                  CCObject* target, SEL_MenuHandler selector, int prevTag, int nextTag) {
+        if (pages <= 1) return;
+        addLabel(parent, fmt::format("Page {}/{}", page + 1, pages), "goldFont.fnt", 0.45f, 80, pos);
+        for (int side : {-1, 1}) {
+            if ((side < 0 && page == 0) || (side > 0 && page == pages - 1)) continue;
+            auto arrow = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
+            arrow->setScale(0.4f);
+            arrow->setFlipX(side > 0);
+            auto btn = CCMenuItemSpriteExtra::create(arrow, target, selector);
+            btn->setPosition(pos + ccp(side * 55.f, 0));
+            btn->setTag(side < 0 ? prevTag : nextTag);
+            menu->addChild(btn);
+        }
+    }
+
+    int pageCount(size_t items) {
+        return std::max(1, static_cast<int>((items + 4) / 5));
+    }
+
     struct Row {
         std::string title, subtitle, value;
         int place = 0;  // 1, 2, 3 = dorado, plateado, bronce
@@ -297,38 +318,6 @@ namespace {
 
 // Abre el perfil del usuario con ese nombre, si existe en Firebase
 void openProfile(std::string const& name);
-
-// Lista completa (victors, niveles pasados, records)
-class FullListPopup : public Popup {
-    std::vector<std::string> m_lines;
-
-    void onView(CCObject* sender) {
-        auto i = static_cast<size_t>(sender->getTag());
-        if (i < m_lines.size()) openProfile(m_lines[i]);
-    }
-
-public:
-    static FullListPopup* create(std::string const& title, std::vector<std::string> const& lines,
-                                 bool victors = false) {
-        auto ret = new FullListPopup();
-        if (ret->init(360.f, 260.f, "GJ_square01.png")) {
-            ret->m_lines = lines;
-            ret->setTitle(title);
-            std::vector<Row> rows;
-            for (size_t i = 0; i < lines.size(); ++i) {
-                int n = static_cast<int>(i);
-                rows.push_back({fmt::format("{}. {}", n + 1, lines[i]), "", "",
-                    victors && n < 3 ? n + 1 : 0, victors ? n : -1});
-            }
-            addList(ret->m_mainLayer, rows, {25, 22}, 310, 190,
-                ret, menu_selector(FullListPopup::onView));
-            ret->autorelease();
-            return ret;
-        }
-        delete ret;
-        return nullptr;
-    }
-};
 
 class ShowcasePopup : public Popup {
     std::string m_url;
@@ -405,10 +394,13 @@ public:
 class LevelDetailPopup : public Popup {
     Level m_level;
     std::vector<std::string> m_victors;
+    CCNode* m_pageNode = nullptr;
+    CCMenu* m_pageMenu = nullptr;
+    int m_page = 0;
 
     // Nombre que se puede tocar para ver el perfil
     void addName(std::string const& text, float scale, float maxWidth, CCPoint pos,
-                 ccColor3B color, SEL_MenuHandler selector, int tag = 0) {
+                 ccColor3B color, SEL_MenuHandler selector, int tag = 0, CCMenu* menu = nullptr) {
         auto label = CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
         label->limitLabelWidth(maxWidth, scale, 0.2f);
         label->setColor(color);
@@ -419,7 +411,7 @@ class LevelDetailPopup : public Popup {
         auto btn = CCMenuItemSpriteExtra::create(node, this, selector);
         btn->setPosition(pos);
         btn->setTag(tag);
-        m_buttonMenu->addChild(btn);
+        (menu ? menu : m_buttonMenu)->addChild(btn);
     }
 
     void buildContent() {
@@ -445,21 +437,12 @@ class LevelDetailPopup : public Popup {
             auto k = keyOf(name);
             if (!k.empty() && k != "none" && k != "ninguno") m_victors.push_back(name);
         }
-        if (m_victors.empty()) {
-            addLabel(m_mainLayer, "None yet", "bigFont.fnt", 0.4f, 200, {cx, 136});
-        }
-        size_t shown = std::min<size_t>(m_victors.size(), 8);
-        for (size_t i = 0; i < shown; ++i) {
-            float x = size.width * (i % 2 == 0 ? 0.28f : 0.72f);
-            float y = 136.f - (i / 2) * 18.f;
-            int n = static_cast<int>(i);
-            this->addName(fmt::format("{}. {}", n + 1, m_victors[i]), 0.4f, size.width * 0.4f,
-                {x, y}, medalColor(n + 1), menu_selector(LevelDetailPopup::onVictor), n);
-        }
-        if (m_victors.size() > shown) {
-            makeButton(m_buttonMenu, fmt::format("+{} more", m_victors.size() - shown).c_str(), 0.4f,
-                {cx, 61}, this, menu_selector(LevelDetailPopup::onAllVictors));
-        }
+        m_pageNode = CCNode::create();
+        m_mainLayer->addChild(m_pageNode);
+        m_pageMenu = CCMenu::create();
+        m_pageMenu->setPosition({0, 0});
+        m_mainLayer->addChild(m_pageMenu, 10);
+        this->showVictors();
 
         bool hasId = isNumber(m_level.levelId);
         makeButton(m_buttonMenu, "Showcase", 0.55f, {size.width * (hasId ? 0.2f : 0.35f), 26},
@@ -472,12 +455,36 @@ class LevelDetailPopup : public Popup {
         }
     }
 
+    void showVictors() {
+        m_pageNode->removeAllChildren();
+        m_pageMenu->removeAllChildren();
+        float cx = m_mainLayer->getContentSize().width / 2;
+
+        if (m_victors.empty()) {
+            addLabel(m_pageNode, "None yet", "bigFont.fnt", 0.4f, 200, {cx, 136});
+        }
+        size_t first = m_page * 5;
+        size_t last = std::min(m_victors.size(), first + 5);
+        for (size_t i = first; i < last; ++i) {
+            int n = static_cast<int>(i);
+            this->addName(fmt::format("{}. {}", n + 1, m_victors[i]), 0.4f, 280,
+                {cx, 139.f - (i - first) * 15.f}, medalColor(n + 1),
+                menu_selector(LevelDetailPopup::onVictor), n, m_pageMenu);
+        }
+        addPager(m_pageNode, m_pageMenu, m_page, pageCount(m_victors.size()), {cx, 60},
+            this, menu_selector(LevelDetailPopup::onPage), 0, 1);
+    }
+
+    void onPage(CCObject* sender) {
+        m_page += sender->getTag() == 0 ? -1 : 1;
+        this->showVictors();
+    }
+
     void onVerifier(CCObject*) { openProfile(m_level.verifier); }
     void onVictor(CCObject* sender) {
         auto i = static_cast<size_t>(sender->getTag());
         if (i < m_victors.size()) openProfile(m_victors[i]);
     }
-    void onAllVictors(CCObject*) { FullListPopup::create("Victors", m_victors, true)->show(); }
     void onShowcase(CCObject*) { ShowcasePopup::create(m_level.showcase)->show(); }
     void onGddl(CCObject*) {
         if (isNumber(m_level.levelId)) {
@@ -510,23 +517,36 @@ class PlayerProfilePopup : public Popup {
 
     std::vector<std::string> m_records;
 
-    void addColumn(std::string const& title, std::vector<std::string> const& lines, float x, int tag) {
-        addLabel(m_mainLayer, title, "goldFont.fnt", 0.65f, 180, {x, 168});
-        if (lines.empty()) addLabel(m_mainLayer, "None yet", "bigFont.fnt", 0.4f, 180, {x, 144});
-        size_t shown = std::min<size_t>(lines.size(), 6);
-        for (size_t i = 0; i < shown; ++i) {
-            addLabel(m_mainLayer, lines[i], "bigFont.fnt", 0.38f, 180, {x, 146.f - i * 17.f});
+    CCNode* m_pageNode = nullptr;
+    CCMenu* m_pageMenu = nullptr;
+    int m_pages[2] = {0, 0};
+
+    void addColumn(std::string const& title, std::vector<std::string> const& lines, float x, int column) {
+        addLabel(m_pageNode, title, "goldFont.fnt", 0.65f, 180, {x, 168});
+        if (lines.empty()) addLabel(m_pageNode, "None yet", "bigFont.fnt", 0.4f, 180, {x, 146});
+        size_t first = m_pages[column] * 5;
+        size_t last = std::min(lines.size(), first + 5);
+        for (size_t i = first; i < last; ++i) {
+            addLabel(m_pageNode, fmt::format("{}. {}", i + 1, lines[i]), "bigFont.fnt", 0.38f, 180,
+                {x, 146.f - (i - first) * 18.f});
         }
-        if (lines.size() > shown) {
-            makeButton(m_buttonMenu, fmt::format("+{} more", lines.size() - shown).c_str(), 0.45f,
-                {x, 28}, this, menu_selector(PlayerProfilePopup::onMore), "GJ_button_01.png", tag);
-        }
+        // Tags: 0/1 = columna izquierda, 2/3 = columna derecha
+        addPager(m_pageNode, m_pageMenu, m_pages[column], pageCount(lines.size()), {x, 45},
+            this, menu_selector(PlayerProfilePopup::onPage), column * 2, column * 2 + 1);
     }
 
-    void onMore(CCObject* sender) {
-        bool beaten = sender->getTag() == 0;
-        FullListPopup::create(beaten ? "Beaten Levels" : "Records",
-            beaten ? m_player.beaten : m_records)->show();
+    void showColumns() {
+        m_pageNode->removeAllChildren();
+        m_pageMenu->removeAllChildren();
+        float width = m_mainLayer->getContentSize().width;
+        this->addColumn("Beaten Levels", m_player.beaten, width * 0.27f, 0);
+        this->addColumn("Records", m_records, width * 0.73f, 1);
+    }
+
+    void onPage(CCObject* sender) {
+        int tag = sender->getTag();
+        m_pages[tag / 2] += tag % 2 == 0 ? -1 : 1;
+        this->showColumns();
     }
 
     void buildContent() {
@@ -543,8 +563,12 @@ class PlayerProfilePopup : public Popup {
         for (auto const& r : m_player.progress) {
             m_records.push_back(fmt::format("{} ({}%)", r.title, r.percentage));
         }
-        this->addColumn("Beaten Levels", m_player.beaten, size.width * 0.27f, 0);
-        this->addColumn("Records", m_records, size.width * 0.73f, 1);
+        m_pageNode = CCNode::create();
+        m_mainLayer->addChild(m_pageNode);
+        m_pageMenu = CCMenu::create();
+        m_pageMenu->setPosition({0, 0});
+        m_mainLayer->addChild(m_pageMenu, 10);
+        this->showColumns();
     }
 
 public:
