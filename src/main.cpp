@@ -13,9 +13,11 @@ namespace {
     constexpr auto WEBSITE_URL = "https://awakristal.github.io/limon-de-gd/";
     constexpr auto LOGO_URL = "https://i.ibb.co/PSRC1PD/Espeakbrodal.jpg";
     constexpr auto LEVELS_URL =
-        "https://firestore.googleapis.com/v1/projects/limon-de-geometry-dash/databases/(default)/documents/levels?pageSize=300";
+        "https://firestore.googleapis.com/v1/projects/limon-de-geometry-dash/databases/(default)/documents/levels?pageSize=300"
+        "&mask.fieldPaths=rank&mask.fieldPaths=points&mask.fieldPaths=title&mask.fieldPaths=creator&mask.fieldPaths=verifier&mask.fieldPaths=victors&mask.fieldPaths=levelId&mask.fieldPaths=gddlTier";
     constexpr auto USERS_URL =
-        "https://firestore.googleapis.com/v1/projects/limon-de-geometry-dash/databases/(default)/documents/users?pageSize=300";
+        "https://firestore.googleapis.com/v1/projects/limon-de-geometry-dash/databases/(default)/documents/users?pageSize=300"
+        "&mask.fieldPaths=username&mask.fieldPaths=bio&mask.fieldPaths=passedLevels&mask.fieldPaths=levelRecords";
 
     std::string trim(std::string const& s) {
         auto start = s.find_first_not_of(" \t\r\n");
@@ -266,13 +268,12 @@ class LevelDetailPopup : public Popup {
                 this, menu_selector(LevelDetailPopup::onCopy));
             copy->setPosition({size.width * 0.32f, 28});
             m_buttonMenu->addChild(copy);
-
-            auto gddl = CCMenuItemSpriteExtra::create(
-                ButtonSprite::create("GDDL", "goldFont.fnt", "GJ_button_05.png", 0.7f),
-                this, menu_selector(LevelDetailPopup::onGddl));
-            gddl->setPosition({size.width * 0.68f, 28});
-            m_buttonMenu->addChild(gddl);
         }
+        auto gddl = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create("GDDL", "goldFont.fnt", "GJ_button_02.png", 0.7f),
+            this, menu_selector(LevelDetailPopup::onGddl));
+        gddl->setPosition({size.width * (isNumber(m_level.levelId) ? 0.68f : 0.5f), 28});
+        m_buttonMenu->addChild(gddl);
     }
 
     void onCopy(CCObject*) {
@@ -281,7 +282,9 @@ class LevelDetailPopup : public Popup {
     }
 
     void onGddl(CCObject*) {
-        web::openLinkInBrowser("https://gdladder.com/level/" + m_level.levelId);
+        web::openLinkInBrowser(isNumber(m_level.levelId)
+            ? "https://gdladder.com/level/" + m_level.levelId
+            : std::string("https://gdladder.com"));
     }
 
 public:
@@ -350,6 +353,8 @@ public:
 class LimonPopup : public Popup {
     async::TaskHolder<web::WebResponse> m_levelsTask;
     async::TaskHolder<web::WebResponse> m_usersTask;
+    static constexpr char const* TABS[3] = {"Levels", "Leaderboards", "Players"};
+    CCMenuItemSpriteExtra* m_tabs[3] = {};
     CCNode* m_content = nullptr;
     CCMenu* m_boardMenu = nullptr;
     std::vector<Player> m_shownPlayers;
@@ -372,14 +377,16 @@ class LimonPopup : public Popup {
         this->setTitle("Limon de Geometry Dash");
         auto size = m_mainLayer->getContentSize();
 
-        char const* tabs[3] = {"Levels", "Leaderboards", "Players"};
         float x[3] = {0.2f, 0.5f, 0.8f};
         for (int i = 0; i < 3; ++i) {
-            this->addButton(m_buttonMenu, tabs[i], 0.62f, {size.width * x[i], size.height - 58},
+            m_tabs[i] = this->addButton(m_buttonMenu, TABS[i], 0.62f, {size.width * x[i], size.height - 58},
                 menu_selector(LimonPopup::onTab), i);
         }
         this->addButton(m_buttonMenu, "Website", 0.5f, {size.width - 60, 28},
             menu_selector(LimonPopup::onWebsite));
+
+        this->addButton(m_buttonMenu, "GDDL", 0.5f, {size.width - 145, 28},
+            menu_selector(LimonPopup::onGddlSite));
 
         m_boardMenu = CCMenu::create();
         m_boardMenu->setPosition({0, 0});
@@ -425,8 +432,16 @@ class LimonPopup : public Popup {
         web::openLinkInBrowser(WEBSITE_URL);
     }
 
+    void onGddlSite(CCObject*) {
+        web::openLinkInBrowser("https://gdladder.com");
+    }
+
     void render() {
         m_content->removeAllChildren();
+        for (int i = 0; i < 3; ++i) {
+            m_tabs[i]->setNormalImage(ButtonSprite::create(TABS[i], "goldFont.fnt",
+                i == m_tab ? "GJ_button_02.png" : "GJ_button_01.png", 0.62f));
+        }
         m_boardMenu->setVisible(m_tab == 1);
         m_boardMenu->setEnabled(m_tab == 1);
 
@@ -477,35 +492,35 @@ class LimonPopup : public Popup {
         }
         if (rows.empty()) return message("Nothing here yet.");
 
-        float width = size.width - 40;
-        float viewHeight = 158;
-        float step = 38;
-        float contentHeight = std::max(viewHeight, rows.size() * step);
+        float width = size.width - 50;
+        float viewHeight = 156;
+        float rowH = 34;
+        float contentHeight = std::max(viewHeight, rows.size() * rowH);
+
+        auto frame = CCLayerColor::create({114, 63, 31, 255}, width + 6, viewHeight + 6);
+        frame->setPosition({22, 53});
+        m_content->addChild(frame);
 
         auto scroll = ScrollLayer::create({width, viewHeight});
-        scroll->setPosition({20, 56});
+        scroll->setPosition({25, 56});
         scroll->m_contentLayer->setContentSize({width, contentHeight});
 
-        auto menu = CCMenu::create();
-        menu->setPosition({0, 0});
         for (size_t i = 0; i < rows.size(); ++i) {
-            // El fondo va dentro del boton para que se mueva junto con el scroll
-            auto row = CCNode::create();
-            row->setContentSize({width, 34});
-            auto card = makeCard(width, 34, m_tab != 2 && i < 3);
-            card->setPosition({width / 2, 17});
-            row->addChild(card);
-            addLabel(row, rows[i].first, "chatFont.fnt", 0.75f, width * 0.6f, {12, 17}, {0.f, 0.5f});
-            addLabel(row, rows[i].second, "goldFont.fnt", 0.46f, width * 0.33f, {width - 12, 17}, {1.f, 0.5f});
+            ccColor4B color = i % 2 == 0 ? ccColor4B{161, 88, 44, 255} : ccColor4B{194, 114, 62, 255};
+            auto row = CCLayerColor::create(color, width, rowH);
+            row->setPosition({0, contentHeight - (i + 1) * rowH});
+            addLabel(row, rows[i].first, "bigFont.fnt", 0.45f, width * 0.55f, {10, 17}, {0.f, 0.5f});
+            addLabel(row, rows[i].second, "goldFont.fnt", 0.45f, width * 0.24f, {width - 62, 17}, {1.f, 0.5f});
 
-            auto btn = CCMenuItemSpriteExtra::create(row, this, menu_selector(LimonPopup::onRow));
-            btn->setTag(static_cast<int>(i));
-            btn->setPosition({width / 2, contentHeight - (i + 0.5f) * step});
-            menu->addChild(btn);
+            auto menu = CCMenu::create();
+            menu->setPosition({0, 0});
+            this->addButton(menu, "View", 0.45f, {width - 30, 17},
+                menu_selector(LimonPopup::onRow), static_cast<int>(i));
+            row->addChild(menu);
+            scroll->m_contentLayer->addChild(row);
         }
-        scroll->m_contentLayer->addChild(menu);
-        scroll->scrollToTop();
         m_content->addChild(scroll);
+        scroll->scrollToTop();
     }
 
     void onRow(CCObject* sender) {
