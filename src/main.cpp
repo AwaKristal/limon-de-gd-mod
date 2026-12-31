@@ -1,5 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/LevelSearchLayer.hpp>
+#include <Geode/modify/MenuLayer.hpp>
+#include <Geode/utils/file.hpp>
 #include <Geode/utils/web.hpp>
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/utils/base64.hpp>
@@ -13,7 +15,6 @@ using namespace geode::prelude;
 
 namespace {
     constexpr auto WEBSITE_URL = "https://awakristal.github.io/limon-de-gd/";
-    constexpr auto LOGO_URL = "https://i.ibb.co/7JgfGqR3/boton-LDGD.png";
     constexpr auto LEVELS_URL =
         "https://firestore.googleapis.com/v1/projects/limon-de-geometry-dash/databases/(default)/documents/levels?pageSize=300"
         "&mask.fieldPaths=rank&mask.fieldPaths=points&mask.fieldPaths=title&mask.fieldPaths=creator&mask.fieldPaths=verifier&mask.fieldPaths=victors&mask.fieldPaths=levelId&mask.fieldPaths=gddlTier&mask.fieldPaths=showcaseUrl";
@@ -23,6 +24,45 @@ namespace {
 
     constexpr auto IMAGE_URL =
         "https://firestore.googleapis.com/v1/projects/limon-de-geometry-dash/databases/(default)/documents/levels/{}?mask.fieldPaths=img";
+
+    constexpr auto LOGO_URL = "https://i.ibb.co/7JgfGqR3/boton-LDGD.png";
+    CCTexture2D* g_logo = nullptr;
+
+    std::filesystem::path logoPath() {
+        return Mod::get()->getSaveDir() / fmt::format("logo-{}.png", std::hash<std::string>{}(LOGO_URL));
+    }
+
+    bool setLogo(std::vector<uint8_t> data) {
+        if (data.empty()) return false;
+        auto img = new CCImage();
+        auto tex = new CCTexture2D();
+        bool ok = img->initWithImageData(data.data(), static_cast<int>(data.size())) && tex->initWithImage(img);
+        img->release();
+        if (ok) g_logo = tex;
+        else tex->release();
+        return ok;
+    }
+
+    bool loadSavedLogo() {
+        if (g_logo) return true;
+        auto data = utils::file::readBinary(logoPath());
+        return data.isOk() && setLogo(data.unwrap());
+    }
+
+    void saveLogo(web::WebResponse& res) {
+        if (!res.ok()) return;
+        auto data = res.data();
+        if (setLogo(data)) (void)utils::file::writeBinary(logoPath(), data);
+    }
+
+    void placeLogo(CCNode* icon) {
+        if (!g_logo) return;
+        auto spr = CCSprite::createWithTexture(g_logo);
+        auto s = spr->getContentSize();
+        spr->setScale(36.f / std::max({s.width, s.height, 1.f}));
+        spr->setPosition({18, 18});
+        icon->addChild(spr);
+    }
 
     std::string trim(std::string const& s) {
         auto start = s.find_first_not_of(" \t\r\n");
@@ -972,6 +1012,20 @@ public:
     }
 };
 
+class $modify(LimonMenuLayer, MenuLayer) {
+    bool init() {
+        if (!MenuLayer::init()) return false;
+        if (!loadSavedLogo()) {
+            static async::TaskHolder<web::WebResponse> task;
+            auto req = web::WebRequest();
+            task.spawn(req.get(LOGO_URL), [](web::WebResponse res) {
+                saveLogo(res);
+            });
+        }
+        return true;
+    }
+};
+
 class $modify(LimonSearchLayer, LevelSearchLayer) {
     struct Fields {
         async::TaskHolder<web::WebResponse> m_logoTask;
@@ -983,9 +1037,6 @@ class $modify(LimonSearchLayer, LevelSearchLayer) {
 
         auto icon = CCNode::create();
         icon->setContentSize({36, 36});
-        auto fallback = ButtonSprite::create("L", "bigFont.fnt", "GJ_button_01.png", 0.8f);
-        fallback->setPosition({18, 18});
-        icon->addChild(fallback);
         m_fields->m_icon = icon;
 
         auto btn = CCMenuItemSpriteExtra::create(
@@ -1002,26 +1053,15 @@ class $modify(LimonSearchLayer, LevelSearchLayer) {
         menu->addChild(btn);
         this->addChild(menu, 10);
 
-        auto req = web::WebRequest();
-        m_fields->m_logoTask.spawn(req.get(LOGO_URL), [this](web::WebResponse res) {
-            if (!res.ok()) return;
-            auto data = res.data();
-            if (data.empty()) return;
-
-            auto img = new CCImage();
-            auto tex = new CCTexture2D();
-            if (img->initWithImageData(const_cast<uint8_t*>(data.data()), static_cast<int>(data.size()))
-                && tex->initWithImage(img)) {
-                auto spr = CCSprite::createWithTexture(tex);
-                auto s = spr->getContentSize();
-                spr->setScale(36.f / std::max({s.width, s.height, 1.f}));
-                spr->setPosition({18, 18});
-                m_fields->m_icon->removeAllChildren();
-                m_fields->m_icon->addChild(spr);
-            }
-            img->release();
-            tex->release();
-        });
+        if (loadSavedLogo()) {
+            placeLogo(icon);
+        } else {
+            auto req = web::WebRequest();
+            m_fields->m_logoTask.spawn(req.get(LOGO_URL), [this](web::WebResponse res) {
+                saveLogo(res);
+                placeLogo(m_fields->m_icon);
+            });
+        }
         return true;
     }
 
