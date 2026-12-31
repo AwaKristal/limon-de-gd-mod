@@ -828,7 +828,7 @@ class LimonPopup : public Popup {
         m_gddlPlaceholder = makeButton(m_buttonMenu, "GDDL", 0.40f, {size.width - 145, 26},
             this, menu_selector(LimonPopup::onGddl), "GJ_button_01.png");
         shrink(m_gddlPlaceholder, 56.f, 22.f);
-        m_gddlPlaceholder->setPosition({size.width - 124, 26});
+        m_gddlPlaceholder->setPosition({size.width - 112, 26});
 
         auto website = makeButton(m_buttonMenu, "Website", 0.42f, {size.width - 60, 26},
             this, menu_selector(LimonPopup::onWebsite));
@@ -865,7 +865,7 @@ class LimonPopup : public Popup {
 
             auto imageButton = CCMenuItemSpriteExtra::create(
                 sprite, this, menu_selector(LimonPopup::onGddl));
-            imageButton->setPosition({size.width - 124, 26});
+            imageButton->setPosition({size.width - 112, 26});
             if (m_gddlPlaceholder) {
                 m_gddlPlaceholder->removeFromParent();
                 m_gddlPlaceholder = nullptr;
@@ -899,19 +899,19 @@ class LimonPopup : public Popup {
         m_optionMenu->removeAllChildren();
         if (m_tab == 0) {
             char const* names[4] = {"All", "Top 3", "Top 5", "Top 10"};
-            float x[4] = {247, 295, 343, 391};
+            float x[4] = {250, 294, 338, 382};
             for (int i = 0; i < 4; ++i) {
                 auto btn = makeButton(m_optionMenu, names[i], 0.37f, {x[i], 212}, this,
                     menu_selector(LimonPopup::onFilter),
                     m_filter == FILTERS[i] ? "GJ_button_02.png" : "GJ_button_04.png", FILTERS[i]);
-                shrink(btn, 44.f, 22.f);
+                shrink(btn, 50.f, 22.f);
             }
         } else if (m_tab == 1) {
-            auto points = makeButton(m_optionMenu, "Points", 0.41f, {267, 212}, this,
+            auto points = makeButton(m_optionMenu, "Points", 0.41f, {270, 212}, this,
                 menu_selector(LimonPopup::onBoard),
                 m_byBeaten ? "GJ_button_04.png" : "GJ_button_02.png", 0);
             shrink(points, 78.f, 22.f);
-            auto beaten = makeButton(m_optionMenu, "Levels Beaten", 0.41f, {365, 212}, this,
+            auto beaten = makeButton(m_optionMenu, "Levels Beaten", 0.41f, {382, 212}, this,
                 menu_selector(LimonPopup::onBoard),
                 m_byBeaten ? "GJ_button_02.png" : "GJ_button_04.png", 1);
             shrink(beaten, 92.f, 22.f);
