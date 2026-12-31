@@ -225,6 +225,14 @@ namespace {
         return btn;
     }
 
+    // Achica el boton completo para que quepa en ese espacio
+    void shrink(CCMenuItemSpriteExtra* btn, float maxWidth, float maxHeight) {
+        auto size = btn->getContentSize();
+        float s = std::min({1.f, maxWidth / size.width, maxHeight / size.height});
+        btn->setScale(s);
+        btn->m_baseScale = s;  // para que no vuelva a crecer al tocarlo
+    }
+
     // "<  Page 1/2  >"  (solo sale si hay mas de una pagina)
     void addPager(CCNode* parent, CCMenu* menu, int page, int pages, CCPoint pos,
                   CCObject* target, SEL_MenuHandler selector, int prevTag, int nextTag) {
@@ -372,7 +380,7 @@ class GddlPopup : public Popup {
         addLabel(m_mainLayer, "Visit the Site here:", "goldFont.fnt", 0.55f, 340, {190, 98});
         addLabel(m_mainLayer, m_url, "bigFont.fnt", 0.35f, 340, {190, 78});
         makeButton(m_buttonMenu, "Open GDDL", 0.65f, {190, 35},
-            this, menu_selector(GddlPopup::onOpen), "GJ_button_02.png");
+            this, menu_selector(GddlPopup::onOpen), "GJ_button_01.png");
     }
 
     void onOpen(CCObject*) { web::openLinkInBrowser(m_url); }
@@ -448,7 +456,7 @@ class LevelDetailPopup : public Popup {
         makeButton(m_buttonMenu, "Showcase", 0.55f, {size.width * (hasId ? 0.2f : 0.35f), 26},
             this, menu_selector(LevelDetailPopup::onShowcase), "GJ_button_03.png");
         makeButton(m_buttonMenu, "GDDL", 0.55f, {size.width * (hasId ? 0.5f : 0.65f), 26},
-            this, menu_selector(LevelDetailPopup::onGddl), "GJ_button_02.png");
+            this, menu_selector(LevelDetailPopup::onGddl), "GJ_button_01.png");
         if (hasId) {
             makeButton(m_buttonMenu, "Copy ID", 0.55f, {size.width * 0.8f, 26},
                 this, menu_selector(LevelDetailPopup::onCopy));
@@ -631,9 +639,10 @@ class LimonPopup : public Popup {
         for (int i = 0; i < 3; ++i) {
             m_tabs[i] = makeButton(m_buttonMenu, TABS[i], 0.58f, {size.width * x[i], 241},
                 this, menu_selector(LimonPopup::onTab), "GJ_button_01.png", i);
+            shrink(m_tabs[i], 115.f, 22.f);
         }
         makeButton(m_buttonMenu, "GDDL", 0.5f, {size.width - 145, 26},
-            this, menu_selector(LimonPopup::onGddl), "GJ_button_02.png");
+            this, menu_selector(LimonPopup::onGddl), "GJ_button_01.png");
         makeButton(m_buttonMenu, "Website", 0.5f, {size.width - 60, 26},
             this, menu_selector(LimonPopup::onWebsite));
 
@@ -664,19 +673,23 @@ class LimonPopup : public Popup {
         m_optionMenu->removeAllChildren();
         if (m_tab == 0) {
             char const* names[4] = {"All", "Top 3", "Top 5", "Top 10"};
-            float x[4] = {258, 298, 346, 399};
+            float x[4] = {254, 298, 346, 400};
+            float w[4] = {34, 40, 40, 46};
             for (int i = 0; i < 4; ++i) {
-                makeButton(m_optionMenu, names[i], 0.35f, {x[i], 212}, this,
+                auto btn = makeButton(m_optionMenu, names[i], 0.35f, {x[i], 212}, this,
                     menu_selector(LimonPopup::onFilter),
                     m_filter == FILTERS[i] ? "GJ_button_02.png" : "GJ_button_04.png", FILTERS[i]);
+                shrink(btn, w[i], 20.f);
             }
         } else if (m_tab == 1) {
-            makeButton(m_optionMenu, "Points", 0.4f, {285, 212}, this,
+            auto points = makeButton(m_optionMenu, "Points", 0.4f, {275, 212}, this,
                 menu_selector(LimonPopup::onBoard),
                 m_byBeaten ? "GJ_button_04.png" : "GJ_button_02.png", 0);
-            makeButton(m_optionMenu, "Levels Beaten", 0.4f, {375, 212}, this,
+            shrink(points, 62.f, 20.f);
+            auto beaten = makeButton(m_optionMenu, "Levels Beaten", 0.4f, {368, 212}, this,
                 menu_selector(LimonPopup::onBoard),
                 m_byBeaten ? "GJ_button_02.png" : "GJ_button_04.png", 1);
+            shrink(beaten, 100.f, 20.f);
         }
     }
 
