@@ -20,6 +20,11 @@ namespace {
         "https://firestore.googleapis.com/v1/projects/limon-de-geometry-dash/databases/(default)/documents/users?pageSize=300"
         "&mask.fieldPaths=username&mask.fieldPaths=bio&mask.fieldPaths=passedLevels&mask.fieldPaths=levelRecords";
 
+    // Miniaturas de Level Thumbnails. Vienen en WebP y el juego no lo lee,
+    // asi que wsrv.nl las convierte a JPG (no hace falta ninguna dependencia)
+    constexpr auto THUMB_URL =
+        "https://wsrv.nl/?url=levelthumbs.prevter.me/thumbnail/{}/small&output=jpg";
+
     std::string trim(std::string const& s) {
         auto start = s.find_first_not_of(" \t\r\n");
         if (start == std::string::npos) return "";
@@ -250,6 +255,26 @@ namespace {
         }
     }
 
+    // Niveles de RobTop que se abren en la pantalla de niveles oficiales
+    int officialId(std::string const& title) {
+        auto k = keyOf(title);
+        if (k == "clubstep") return 14;
+        if (k == "theory of everything 2") return 18;
+        if (k == "deadlocked") return 20;
+        return 0;
+    }
+
+    // 1st, 2nd, 3rd, 4th...
+    std::string ordinal(int n) {
+        char const* end = "th";
+        if (n % 100 < 11 || n % 100 > 13) {
+            if (n % 10 == 1) end = "st";
+            else if (n % 10 == 2) end = "nd";
+            else if (n % 10 == 3) end = "rd";
+        }
+        return fmt::format("{}{}", n, end);
+    }
+
     int pageCount(size_t items) {
         return std::max(1, static_cast<int>((items + 4) / 5));
     }
@@ -313,8 +338,9 @@ namespace {
             if (hasButton) {
                 auto menu = CCMenu::create();
                 menu->setPosition({0, 0});
-                makeButton(menu, "View", 0.42f, {width - 30, 17.5f}, target, onView,
+                auto view = makeButton(menu, "View", 0.42f, {width - 30, 17.5f}, target, onView,
                     "GJ_button_01.png", data.tag);
+                shrink(view, 38.f, 19.f);
                 row->addChild(menu);
             }
             scroll->m_contentLayer->addChild(row);
@@ -405,6 +431,49 @@ class LevelDetailPopup : public Popup {
     CCNode* m_pageNode = nullptr;
     CCMenu* m_pageMenu = nullptr;
     int m_page = 0;
+    CCNode* m_imageBox = nullptr;
+    async::TaskHolder<web::WebResponse> m_imageTask;
+
+    void showImageText(char const* text) {
+        m_imageBox->removeAllChildren();
+        addLabel(m_imageBox, text, "bigFont.fnt", 0.4f, 160, {89, 50});
+    }
+
+    void loadImage() {
+        auto frame = CCLayerColor::create({0, 0, 0, 120}, 178, 100);
+        frame->setPosition({m_mainLayer->getContentSize().width / 2 - 89, 148});
+        m_mainLayer->addChild(frame);
+        m_imageBox = CCNode::create();
+        frame->addChild(m_imageBox);
+
+        int official = officialId(m_level.title);
+        auto id = official ? fmt::format("{}", official) : m_level.levelId;
+        if (!isNumber(id)) return this->showImageText("No image");
+        this->showImageText("Loading...");
+
+        auto req = web::WebRequest();
+        m_imageTask.spawn(req.get(fmt::format(THUMB_URL, id)), [this](web::WebResponse res) {
+            if (!res.ok()) return this->showImageText("No image");
+            auto data = res.data();
+            if (data.empty()) return this->showImageText("No image");
+
+            auto img = new CCImage();
+            auto tex = new CCTexture2D();
+            if (img->initWithImageData(const_cast<uint8_t*>(data.data()), static_cast<int>(data.size()))
+                && tex->initWithImage(img)) {
+                auto spr = CCSprite::createWithTexture(tex);
+                auto s = spr->getContentSize();
+                spr->setScale(std::min(178.f / s.width, 100.f / s.height));
+                spr->setPosition({89, 50});
+                m_imageBox->removeAllChildren();
+                m_imageBox->addChild(spr);
+            } else {
+                this->showImageText("No image");
+            }
+            img->release();
+            tex->release();
+        });
+    }
 
     // Nombre que se puede tocar para ver el perfil
     void addName(std::string const& text, float scale, float maxWidth, CCPoint pos,
@@ -427,18 +496,24 @@ class LevelDetailPopup : public Popup {
         auto size = m_mainLayer->getContentSize();
         float cx = size.width / 2;
 
-        addLabel(m_mainLayer, fmt::format("{} pts   |   Tier: {}", m_level.points,
-            m_level.tier.empty() ? "N/A" : m_level.tier),
-            "goldFont.fnt", 0.6f, size.width - 40, {cx, 234});
         addLabel(m_mainLayer, "By: " + m_level.creator,
-            "bigFont.fnt", 0.42f, size.width - 40, {cx, 214});
-        this->addName("Verified by: " + m_level.verifier, 0.42f, size.width - 40, {cx, 195},
-            {130, 230, 255}, menu_selector(LevelDetailPopup::onVerifier));
+            "bigFont.fnt", 0.42f, size.width - 40, {cx, 258});
+
+        this->loadImage();
+
+        // Datos a los lados de la imagen
+        addLabel(m_mainLayer, fmt::format("{} pts", m_level.points),
+            "goldFont.fnt", 0.6f, 105, {65, 210});
+        addLabel(m_mainLayer, "Tier: " + (m_level.tier.empty() ? std::string("N/A") : m_level.tier),
+            "goldFont.fnt", 0.55f, 105, {65, 188});
         if (!m_level.levelId.empty()) {
-            addLabel(m_mainLayer, "ID: " + m_level.levelId,
-                "bigFont.fnt", 0.32f, size.width - 40, {cx, 177});
+            addLabel(m_mainLayer, "Level ID", "goldFont.fnt", 0.55f, 105, {size.width - 65, 210});
+            addLabel(m_mainLayer, m_level.levelId, "bigFont.fnt", 0.35f, 105, {size.width - 65, 188});
         }
-        addLabel(m_mainLayer, "Victors", "goldFont.fnt", 0.65f, 200, {cx, 157});
+
+        this->addName("Verified by: " + m_level.verifier, 0.4f, size.width - 40, {cx, 135},
+            {130, 230, 255}, menu_selector(LevelDetailPopup::onVerifier));
+        addLabel(m_mainLayer, "Victors", "goldFont.fnt", 0.6f, 200, {cx, 118});
 
         for (auto const& entry : utils::string::split(m_level.victors, ",")) {
             auto name = trim(entry.substr(entry.find(':') + 1));
@@ -452,35 +527,55 @@ class LevelDetailPopup : public Popup {
         m_mainLayer->addChild(m_pageMenu, 10);
         this->showVictors();
 
+        struct Action {
+            char const* text;
+            char const* bg;
+            SEL_MenuHandler selector;
+        };
         bool hasId = isNumber(m_level.levelId);
-        makeButton(m_buttonMenu, "Showcase", 0.55f, {size.width * (hasId ? 0.2f : 0.35f), 26},
-            this, menu_selector(LevelDetailPopup::onShowcase), "GJ_button_03.png");
-        makeButton(m_buttonMenu, "GDDL", 0.55f, {size.width * (hasId ? 0.5f : 0.65f), 26},
-            this, menu_selector(LevelDetailPopup::onGddl), "GJ_button_01.png");
+        std::vector<Action> actions;
+        if (hasId || officialId(m_level.title)) {
+            actions.push_back({"Play", "GJ_button_01.png", menu_selector(LevelDetailPopup::onPlay)});
+        }
+        actions.push_back({"Showcase", "GJ_button_03.png", menu_selector(LevelDetailPopup::onShowcase)});
+        actions.push_back({"GDDL", "GJ_button_01.png", menu_selector(LevelDetailPopup::onGddl)});
         if (hasId) {
-            makeButton(m_buttonMenu, "Copy ID", 0.55f, {size.width * 0.8f, 26},
-                this, menu_selector(LevelDetailPopup::onCopy));
+            actions.push_back({"Copy ID", "GJ_button_01.png", menu_selector(LevelDetailPopup::onCopy)});
+        }
+        float slot = size.width / actions.size();
+        for (size_t i = 0; i < actions.size(); ++i) {
+            auto btn = makeButton(m_buttonMenu, actions[i].text, 0.55f, {slot * (i + 0.5f), 26},
+                this, actions[i].selector, actions[i].bg);
+            shrink(btn, slot - 10, 25.f);
         }
     }
 
+    // Victors en dos columnas de 4: 1-4 a la izquierda y 5-8 a la derecha
     void showVictors() {
         m_pageNode->removeAllChildren();
         m_pageMenu->removeAllChildren();
         float cx = m_mainLayer->getContentSize().width / 2;
 
         if (m_victors.empty()) {
-            addLabel(m_pageNode, "None yet", "bigFont.fnt", 0.4f, 200, {cx, 136});
+            addLabel(m_pageNode, "None yet", "bigFont.fnt", 0.4f, 200, {cx, 90});
         }
-        size_t first = m_page * 5;
-        size_t last = std::min(m_victors.size(), first + 5);
+        size_t first = m_page * 8;
+        size_t last = std::min(m_victors.size(), first + 8);
         for (size_t i = first; i < last; ++i) {
             int n = static_cast<int>(i);
-            this->addName(fmt::format("{}. {}", n + 1, m_victors[i]), 0.4f, 280,
-                {cx, 139.f - (i - first) * 15.f}, medalColor(n + 1),
+            int spot = static_cast<int>(i - first);
+            this->addName(fmt::format("{}. {}", ordinal(n + 1), m_victors[i]), 0.38f, 180,
+                {cx + (spot < 4 ? -100.f : 100.f), 101.f - (spot % 4) * 15.f}, medalColor(n + 1),
                 menu_selector(LevelDetailPopup::onVictor), n, m_pageMenu);
         }
-        addPager(m_pageNode, m_pageMenu, m_page, pageCount(m_victors.size()), {cx, 60},
-            this, menu_selector(LevelDetailPopup::onPage), 0, 1);
+        if (m_page > 0) {
+            makeButton(m_pageMenu, "Back", 0.35f, {55, 118}, this,
+                menu_selector(LevelDetailPopup::onPage), "GJ_button_04.png", 0);
+        }
+        if (last < m_victors.size()) {
+            makeButton(m_pageMenu, "More", 0.35f, {m_mainLayer->getContentSize().width - 55, 118}, this,
+                menu_selector(LevelDetailPopup::onPage), "GJ_button_01.png", 1);
+        }
     }
 
     void onPage(CCObject* sender) {
@@ -501,6 +596,14 @@ class LevelDetailPopup : public Popup {
             GddlPopup::create()->show();
         }
     }
+    void onPlay(CCObject*) {
+        int official = officialId(m_level.title);
+        // Los oficiales van a la pantalla de RobTop; los demas se buscan por ID
+        auto scene = official
+            ? LevelSelectLayer::scene(official - 1)
+            : LevelBrowserLayer::scene(GJSearchObject::create(SearchType::Search, m_level.levelId));
+        CCDirector::get()->pushScene(CCTransitionFade::create(0.5f, scene));
+    }
     void onCopy(CCObject*) {
         utils::clipboard::write(m_level.levelId);
         Notification::create("Level ID copied!", NotificationIcon::Success)->show();
@@ -510,7 +613,7 @@ public:
     static LevelDetailPopup* create(Level const& level) {
         auto ret = new LevelDetailPopup();
         ret->m_level = level;
-        if (ret->init(400.f, 290.f, "GJ_square01.png")) {
+        if (ret->init(440.f, 300.f, "GJ_square01.png")) {
             ret->buildContent();
             ret->autorelease();
             return ret;
