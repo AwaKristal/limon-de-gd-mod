@@ -1,4 +1,5 @@
 #include <Geode/Geode.hpp>
+#include <Geode/modify/MoreSearchLayer.hpp>
 #include <Geode/utils/web.hpp>
 #include <algorithm>
 #include <cmath>
@@ -842,14 +843,14 @@ public:
     }
 };
 
-class $modify(LimonSearchLayer, MenuSearchLayer) {
+class $modify(LimonSearchLayer, MoreSearchLayer) {
     struct Fields {
         async::TaskHolder<web::WebResponse> m_logoTask;
         CCMenuItemSpriteExtra* m_limonBtn = nullptr;
     };
 
     bool init() {
-        if (!MenuSearchLayer::init()) return false;
+        if (!MoreSearchLayer::init()) return false;
 
         auto fallbackSpr = CCSprite::create("GJ_button_01.png");
         if (!fallbackSpr) fallbackSpr = CCSprite::create();
