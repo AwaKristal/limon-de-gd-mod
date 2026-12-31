@@ -565,6 +565,8 @@ class LevelDetailPopup : public Popup {
     void buildContent() {
         this->setTitle(fmt::format("#{} {}", m_level.rank, m_level.title));
         auto size = m_mainLayer->getContentSize();
+        // Keep the level-detail close button fully inside the popup.
+        if (m_closeBtn) m_closeBtn->setPosition({14.f, size.height - 14.f});
         float cx = size.width / 2;
 
         addLabel(m_mainLayer, "By: " + m_level.creator,
@@ -826,7 +828,7 @@ class LimonPopup : public Popup {
         m_gddlPlaceholder = makeButton(m_buttonMenu, "GDDL", 0.40f, {size.width - 145, 26},
             this, menu_selector(LimonPopup::onGddl), "GJ_button_01.png");
         shrink(m_gddlPlaceholder, 56.f, 22.f);
-        m_gddlPlaceholder->setPosition({size.width - 135, 26});
+        m_gddlPlaceholder->setPosition({size.width - 124, 26});
 
         auto website = makeButton(m_buttonMenu, "Website", 0.42f, {size.width - 60, 26},
             this, menu_selector(LimonPopup::onWebsite));
@@ -857,13 +859,13 @@ class LimonPopup : public Popup {
             if (!sprite) return;
 
             auto spriteSize = sprite->getContentSize();
-            float scale = std::min(56.f / std::max(spriteSize.width, 1.f),
+            float scale = std::min(48.f / std::max(spriteSize.width, 1.f),
                                    22.f / std::max(spriteSize.height, 1.f));
             sprite->setScale(scale);
 
             auto imageButton = CCMenuItemSpriteExtra::create(
                 sprite, this, menu_selector(LimonPopup::onGddl));
-            imageButton->setPosition({size.width - 135, 26});
+            imageButton->setPosition({size.width - 124, 26});
             if (m_gddlPlaceholder) {
                 m_gddlPlaceholder->removeFromParent();
                 m_gddlPlaceholder = nullptr;
@@ -897,22 +899,22 @@ class LimonPopup : public Popup {
         m_optionMenu->removeAllChildren();
         if (m_tab == 0) {
             char const* names[4] = {"All", "Top 3", "Top 5", "Top 10"};
-            float x[4] = {220, 273, 326, 379};
+            float x[4] = {247, 295, 343, 391};
             for (int i = 0; i < 4; ++i) {
                 auto btn = makeButton(m_optionMenu, names[i], 0.37f, {x[i], 212}, this,
                     menu_selector(LimonPopup::onFilter),
                     m_filter == FILTERS[i] ? "GJ_button_02.png" : "GJ_button_04.png", FILTERS[i]);
-                shrink(btn, 49.f, 27.f);
+                shrink(btn, 44.f, 22.f);
             }
         } else if (m_tab == 1) {
-            auto points = makeButton(m_optionMenu, "Points", 0.41f, {240, 212}, this,
+            auto points = makeButton(m_optionMenu, "Points", 0.41f, {267, 212}, this,
                 menu_selector(LimonPopup::onBoard),
                 m_byBeaten ? "GJ_button_04.png" : "GJ_button_02.png", 0);
-            shrink(points, 88.f, 27.f);
-            auto beaten = makeButton(m_optionMenu, "Levels Beaten", 0.41f, {350, 212}, this,
+            shrink(points, 78.f, 22.f);
+            auto beaten = makeButton(m_optionMenu, "Levels Beaten", 0.41f, {365, 212}, this,
                 menu_selector(LimonPopup::onBoard),
                 m_byBeaten ? "GJ_button_02.png" : "GJ_button_04.png", 1);
-            shrink(beaten, 100.f, 27.f);
+            shrink(beaten, 92.f, 22.f);
         }
     }
 
