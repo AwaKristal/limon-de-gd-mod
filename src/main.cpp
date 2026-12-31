@@ -279,6 +279,18 @@ namespace {
         btn->m_baseScale = s;
     }
 
+    // Unlike shrink(), this also expands the button horizontally when needed.
+    // Keep the height unchanged (or smaller) so the buttons remain in their row.
+    void setButtonWidth(CCMenuItemSpriteExtra* btn, float targetWidth, float maxHeight) {
+        auto size = btn->getContentSize();
+        if (size.width <= 0.f || size.height <= 0.f) return;
+        float sx = targetWidth / size.width;
+        float sy = std::min(1.f, maxHeight / size.height);
+        btn->setScaleX(sx);
+        btn->setScaleY(sy);
+        btn->m_baseScale = sy;
+    }
+
     void addPager(CCNode* parent, CCMenu* menu, int page, int pages, CCPoint pos,
                   CCObject* target, SEL_MenuHandler selector, int prevTag, int nextTag) {
         if (pages <= 1) return;
@@ -847,23 +859,23 @@ class LimonPopup : public Popup {
         m_optionMenu->removeAllChildren();
         if (m_tab == 0) {
             char const* names[4] = {"All", "Top 3", "Top 5", "Top 10"};
-            float x[4] = {242, 294, 349, 404};
-            float w[4] = {49, 55, 55, 60};
+            float x[4] = {225, 280, 335, 390};
+            float w[4] = {50, 54, 54, 60};
             for (int i = 0; i < 4; ++i) {
                 auto btn = makeButton(m_optionMenu, names[i], 0.35f, {x[i], 212}, this,
                     menu_selector(LimonPopup::onFilter),
                     m_filter == FILTERS[i] ? "GJ_button_02.png" : "GJ_button_04.png", FILTERS[i]);
-                shrink(btn, w[i], 20.f);
+                setButtonWidth(btn, w[i], 20.f);
             }
         } else if (m_tab == 1) {
-            auto points = makeButton(m_optionMenu, "Points", 0.4f, {270, 212}, this,
+            auto points = makeButton(m_optionMenu, "Points", 0.4f, {247, 212}, this,
                 menu_selector(LimonPopup::onBoard),
                 m_byBeaten ? "GJ_button_04.png" : "GJ_button_02.png", 0);
-            shrink(points, 80.f, 20.f);
-            auto beaten = makeButton(m_optionMenu, "Levels Beaten", 0.4f, {365, 212}, this,
+            setButtonWidth(points, 80.f, 20.f);
+            auto beaten = makeButton(m_optionMenu, "Levels Beaten", 0.4f, {357, 212}, this,
                 menu_selector(LimonPopup::onBoard),
                 m_byBeaten ? "GJ_button_02.png" : "GJ_button_04.png", 1);
-            shrink(beaten, 125.f, 20.f);
+            setButtonWidth(beaten, 120.f, 20.f);
         }
     }
 
