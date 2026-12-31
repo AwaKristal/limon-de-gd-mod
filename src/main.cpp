@@ -1,6 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/LevelSearchLayer.hpp>
 #include <Geode/utils/web.hpp>
+#include <Geode/ui/TextInput.hpp>
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -226,12 +227,21 @@ namespace {
 
     struct Row {
         std::string title, subtitle, value;
+        int place = 0;  // 1, 2, 3 = dorado, plateado, bronce
+        int tag = -1;   // >= 0 muestra el boton View
     };
+
+    ccColor3B medalColor(int place) {
+        if (place == 1) return {255, 215, 70};
+        if (place == 2) return {205, 220, 240};
+        if (place == 3) return {240, 160, 90};
+        return {255, 255, 255};
+    }
 
     // Lista estilo GD. pos = esquina de abajo a la izquierda
     void addList(CCNode* parent, std::vector<Row> const& rows, CCPoint pos, float width,
                  float viewHeight, CCObject* target = nullptr, SEL_MenuHandler onView = nullptr) {
-        float rowH = 36;
+        float rowH = 35;
         float contentHeight = std::max(viewHeight, rows.size() * rowH);
 
         auto frame = CCLayerColor::create({114, 63, 31, 255}, width + 6, viewHeight + 6);
@@ -245,26 +255,37 @@ namespace {
         scroll->m_contentLayer->setContentSize({width, contentHeight});
 
         for (size_t i = 0; i < rows.size(); ++i) {
+            auto const& data = rows[i];
             ccColor4B color = i % 2 == 0 ? ccColor4B{161, 88, 44, 255} : ccColor4B{194, 114, 62, 255};
+            if (data.place == 1) color = {160, 118, 20, 255};
+            if (data.place == 2) color = {108, 118, 138, 255};
+            if (data.place == 3) color = {130, 72, 32, 255};
             auto row = CCLayerColor::create(color, width, rowH);
             row->setPosition({0, contentHeight - (i + 1) * rowH});
 
-            float right = onView ? width - 62 : width - 10;
-            float titleWidth = rows[i].value.empty() ? right - 10 : width * 0.52f;
-            bool twoLines = !rows[i].subtitle.empty();
-            addLabel(row, rows[i].title, "bigFont.fnt", 0.45f, titleWidth,
-                {10, twoLines ? 23.f : 18.f}, {0.f, 0.5f});
+            bool hasButton = onView && data.tag >= 0;
+            float right = hasButton ? width - 62 : width - 10;
+            float titleWidth = data.value.empty() ? right - 10 : width * 0.52f;
+            bool twoLines = !data.subtitle.empty();
+
+            auto title = CCLabelBMFont::create(data.title.c_str(), "bigFont.fnt");
+            title->setAnchorPoint({0.f, 0.5f});
+            title->limitLabelWidth(titleWidth, 0.45f, 0.2f);
+            title->setPosition({10, twoLines ? 23.f : 17.5f});
+            title->setColor(medalColor(data.place));
+            row->addChild(title);
+
             if (twoLines) {
-                addLabel(row, rows[i].subtitle, "goldFont.fnt", 0.36f, titleWidth, {10, 9}, {0.f, 0.5f});
+                addLabel(row, data.subtitle, "goldFont.fnt", 0.36f, titleWidth, {10, 9}, {0.f, 0.5f});
             }
-            if (!rows[i].value.empty()) {
-                addLabel(row, rows[i].value, "goldFont.fnt", 0.5f, width * 0.25f, {right, 18}, {1.f, 0.5f});
+            if (!data.value.empty()) {
+                addLabel(row, data.value, "goldFont.fnt", 0.5f, width * 0.25f, {right, 17.5f}, {1.f, 0.5f});
             }
-            if (onView) {
+            if (hasButton) {
                 auto menu = CCMenu::create();
                 menu->setPosition({0, 0});
-                makeButton(menu, "View", 0.42f, {width - 30, 18}, target, onView,
-                    "GJ_button_01.png", static_cast<int>(i));
+                makeButton(menu, "View", 0.42f, {width - 30, 17.5f}, target, onView,
+                    "GJ_button_01.png", data.tag);
                 row->addChild(menu);
             }
             scroll->m_contentLayer->addChild(row);
@@ -274,18 +295,33 @@ namespace {
     }
 }
 
+// Abre el perfil del usuario con ese nombre, si existe en Firebase
+void openProfile(std::string const& name);
+
 // Lista completa (victors, niveles pasados, records)
 class FullListPopup : public Popup {
+    std::vector<std::string> m_lines;
+
+    void onView(CCObject* sender) {
+        auto i = static_cast<size_t>(sender->getTag());
+        if (i < m_lines.size()) openProfile(m_lines[i]);
+    }
+
 public:
-    static FullListPopup* create(std::string const& title, std::vector<std::string> const& lines) {
+    static FullListPopup* create(std::string const& title, std::vector<std::string> const& lines,
+                                 bool victors = false) {
         auto ret = new FullListPopup();
         if (ret->init(360.f, 260.f, "GJ_square01.png")) {
+            ret->m_lines = lines;
             ret->setTitle(title);
             std::vector<Row> rows;
             for (size_t i = 0; i < lines.size(); ++i) {
-                rows.push_back({fmt::format("{}. {}", i + 1, lines[i]), "", ""});
+                int n = static_cast<int>(i);
+                rows.push_back({fmt::format("{}. {}", n + 1, lines[i]), "", "",
+                    victors && n < 3 ? n + 1 : 0, victors ? n : -1});
             }
-            addList(ret->m_mainLayer, rows, {25, 22}, 310, 190);
+            addList(ret->m_mainLayer, rows, {25, 22}, 310, 190,
+                ret, menu_selector(FullListPopup::onView));
             ret->autorelease();
             return ret;
         }
@@ -333,9 +369,58 @@ public:
     }
 };
 
+// El mismo anuncio de GDDL que sale en la web
+class GddlPopup : public Popup {
+    std::string m_url;
+
+    void buildContent() {
+        this->setTitle("About GDDL");
+        addLabel(m_mainLayer, "Demon classification reference", "goldFont.fnt", 0.55f, 340, {190, 175});
+        addLabel(m_mainLayer, "Limon de Geometry Dash (LDGD) uses GDDL as a",
+            "bigFont.fnt", 0.38f, 340, {190, 145});
+        addLabel(m_mainLayer, "reference for the classification of Demon levels.",
+            "bigFont.fnt", 0.38f, 340, {190, 129});
+        addLabel(m_mainLayer, "Visit the Site here:", "goldFont.fnt", 0.55f, 340, {190, 98});
+        addLabel(m_mainLayer, m_url, "bigFont.fnt", 0.35f, 340, {190, 78});
+        makeButton(m_buttonMenu, "Open GDDL", 0.65f, {190, 35},
+            this, menu_selector(GddlPopup::onOpen), "GJ_button_02.png");
+    }
+
+    void onOpen(CCObject*) { web::openLinkInBrowser(m_url); }
+
+public:
+    static GddlPopup* create(std::string const& url = "https://gdladder.com") {
+        auto ret = new GddlPopup();
+        ret->m_url = url;
+        if (ret->init(380.f, 230.f, "GJ_square01.png")) {
+            ret->buildContent();
+            ret->autorelease();
+            return ret;
+        }
+        delete ret;
+        return nullptr;
+    }
+};
+
 class LevelDetailPopup : public Popup {
     Level m_level;
     std::vector<std::string> m_victors;
+
+    // Nombre que se puede tocar para ver el perfil
+    void addName(std::string const& text, float scale, float maxWidth, CCPoint pos,
+                 ccColor3B color, SEL_MenuHandler selector, int tag = 0) {
+        auto label = CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
+        label->limitLabelWidth(maxWidth, scale, 0.2f);
+        label->setColor(color);
+        auto node = CCNode::create();
+        node->setContentSize(label->getScaledContentSize() + CCSize{6, 4});
+        label->setPosition(node->getContentSize() / 2);
+        node->addChild(label);
+        auto btn = CCMenuItemSpriteExtra::create(node, this, selector);
+        btn->setPosition(pos);
+        btn->setTag(tag);
+        m_buttonMenu->addChild(btn);
+    }
 
     void buildContent() {
         this->setTitle(fmt::format("#{} {}", m_level.rank, m_level.title));
@@ -344,14 +429,16 @@ class LevelDetailPopup : public Popup {
 
         addLabel(m_mainLayer, fmt::format("{} pts   |   Tier: {}", m_level.points,
             m_level.tier.empty() ? "N/A" : m_level.tier),
-            "goldFont.fnt", 0.6f, size.width - 40, {cx, 202});
-        addLabel(m_mainLayer, fmt::format("By {}  -  Verified by {}", m_level.creator, m_level.verifier),
-            "bigFont.fnt", 0.42f, size.width - 40, {cx, 182});
+            "goldFont.fnt", 0.6f, size.width - 40, {cx, 234});
+        addLabel(m_mainLayer, "By: " + m_level.creator,
+            "bigFont.fnt", 0.42f, size.width - 40, {cx, 214});
+        this->addName("Verified by: " + m_level.verifier, 0.42f, size.width - 40, {cx, 195},
+            {130, 230, 255}, menu_selector(LevelDetailPopup::onVerifier));
         if (!m_level.levelId.empty()) {
             addLabel(m_mainLayer, "ID: " + m_level.levelId,
-                "bigFont.fnt", 0.35f, size.width - 40, {cx, 164});
+                "bigFont.fnt", 0.32f, size.width - 40, {cx, 177});
         }
-        addLabel(m_mainLayer, "Victors", "goldFont.fnt", 0.65f, 200, {cx, 142});
+        addLabel(m_mainLayer, "Victors", "goldFont.fnt", 0.65f, 200, {cx, 157});
 
         for (auto const& entry : utils::string::split(m_level.victors, ",")) {
             auto name = trim(entry.substr(entry.find(':') + 1));
@@ -359,50 +446,56 @@ class LevelDetailPopup : public Popup {
             if (!k.empty() && k != "none" && k != "ninguno") m_victors.push_back(name);
         }
         if (m_victors.empty()) {
-            addLabel(m_mainLayer, "None yet", "bigFont.fnt", 0.4f, 200, {cx, 118});
+            addLabel(m_mainLayer, "None yet", "bigFont.fnt", 0.4f, 200, {cx, 136});
         }
         size_t shown = std::min<size_t>(m_victors.size(), 8);
         for (size_t i = 0; i < shown; ++i) {
             float x = size.width * (i % 2 == 0 ? 0.28f : 0.72f);
-            float y = 122.f - (i / 2) * 17.f;
-            addLabel(m_mainLayer, fmt::format("{}. {}", i + 1, m_victors[i]),
-                "bigFont.fnt", 0.38f, size.width * 0.4f, {x, y});
+            float y = 136.f - (i / 2) * 18.f;
+            int n = static_cast<int>(i);
+            this->addName(fmt::format("{}. {}", n + 1, m_victors[i]), 0.4f, size.width * 0.4f,
+                {x, y}, medalColor(n + 1), menu_selector(LevelDetailPopup::onVictor), n);
         }
         if (m_victors.size() > shown) {
             makeButton(m_buttonMenu, fmt::format("+{} more", m_victors.size() - shown).c_str(), 0.4f,
-                {cx, 52}, this, menu_selector(LevelDetailPopup::onVictors), "GJ_button_04.png");
+                {cx, 61}, this, menu_selector(LevelDetailPopup::onAllVictors));
         }
 
         bool hasId = isNumber(m_level.levelId);
-        makeButton(m_buttonMenu, "Showcase", 0.55f, {size.width * (hasId ? 0.2f : 0.35f), 24},
+        makeButton(m_buttonMenu, "Showcase", 0.55f, {size.width * (hasId ? 0.2f : 0.35f), 26},
             this, menu_selector(LevelDetailPopup::onShowcase), "GJ_button_03.png");
-        makeButton(m_buttonMenu, "GDDL", 0.55f, {size.width * (hasId ? 0.5f : 0.65f), 24},
+        makeButton(m_buttonMenu, "GDDL", 0.55f, {size.width * (hasId ? 0.5f : 0.65f), 26},
             this, menu_selector(LevelDetailPopup::onGddl), "GJ_button_02.png");
         if (hasId) {
-            makeButton(m_buttonMenu, "Copy ID", 0.55f, {size.width * 0.8f, 24},
+            makeButton(m_buttonMenu, "Copy ID", 0.55f, {size.width * 0.8f, 26},
                 this, menu_selector(LevelDetailPopup::onCopy));
         }
     }
 
+    void onVerifier(CCObject*) { openProfile(m_level.verifier); }
+    void onVictor(CCObject* sender) {
+        auto i = static_cast<size_t>(sender->getTag());
+        if (i < m_victors.size()) openProfile(m_victors[i]);
+    }
+    void onAllVictors(CCObject*) { FullListPopup::create("Victors", m_victors, true)->show(); }
     void onShowcase(CCObject*) { ShowcasePopup::create(m_level.showcase)->show(); }
-    void onVictors(CCObject*) { FullListPopup::create("Victors", m_victors)->show(); }
-
+    void onGddl(CCObject*) {
+        if (isNumber(m_level.levelId)) {
+            GddlPopup::create("https://gdladder.com/level/" + m_level.levelId)->show();
+        } else {
+            GddlPopup::create()->show();
+        }
+    }
     void onCopy(CCObject*) {
         utils::clipboard::write(m_level.levelId);
         Notification::create("Level ID copied!", NotificationIcon::Success)->show();
-    }
-
-    void onGddl(CCObject*) {
-        web::openLinkInBrowser(isNumber(m_level.levelId)
-            ? "https://gdladder.com/level/" + m_level.levelId
-            : std::string("https://gdladder.com"));
     }
 
 public:
     static LevelDetailPopup* create(Level const& level) {
         auto ret = new LevelDetailPopup();
         ret->m_level = level;
-        if (ret->init(400.f, 260.f, "GJ_square01.png")) {
+        if (ret->init(400.f, 290.f, "GJ_square01.png")) {
             ret->buildContent();
             ret->autorelease();
             return ret;
@@ -468,55 +561,99 @@ public:
     }
 };
 
+void openProfile(std::string const& name) {
+    auto& store = Store::get();
+    if (!store.hasUsers) {
+        Notification::create("Players are still loading", NotificationIcon::Info)->show();
+        return;
+    }
+    for (auto const& p : store.players) {
+        if (keyOf(p.username) == keyOf(name)) {
+            PlayerProfilePopup::create(p)->show();
+            return;
+        }
+    }
+    Notification::create(fmt::format("No profile found for {}", name), NotificationIcon::Info)->show();
+}
+
 class LimonPopup : public Popup {
+    static constexpr char const* TABS[3] = {"Levels", "Leaderboards", "Players"};
+    static constexpr int FILTERS[4] = {0, 3, 5, 10};
+
     async::TaskHolder<web::WebResponse> m_levelsTask;
     async::TaskHolder<web::WebResponse> m_usersTask;
-    static constexpr char const* TABS[3] = {"Levels", "Leaderboards", "Players"};
     CCMenuItemSpriteExtra* m_tabs[3] = {};
+    CCMenu* m_optionMenu = nullptr;
     CCNode* m_content = nullptr;
-    CCMenu* m_boardMenu = nullptr;
+    TextInput* m_search = nullptr;
     std::vector<Player> m_shownPlayers;
+    std::string m_query;
     int m_tab = 0;
+    int m_filter = 0;
     bool m_byBeaten = false;
     bool m_levelsFailed = false;
     bool m_usersFailed = false;
 
-    CCMenuItemSpriteExtra* addButton(CCMenu* menu, char const* text, float scale,
-                                     CCPoint pos, SEL_MenuHandler selector, int tag = 0) {
-        auto btn = CCMenuItemSpriteExtra::create(
-            ButtonSprite::create(text, "bigFont.fnt", "GJ_button_01.png", scale), this, selector);
-        btn->setPosition(pos);
-        btn->setTag(tag);
-        menu->addChild(btn);
-        return btn;
-    }
-
     void buildContent() {
-        this->setTitle("Limon de Geometry Dash");
+        this->setTitle("Limon de Geometry Dash", "goldFont.fnt", 0.75f, 17.f);
         auto size = m_mainLayer->getContentSize();
+        float cx = size.width / 2;
+
+        addLabel(m_mainLayer, "\"Who needs demons when you got limones?\"",
+            "bigFont.fnt", 0.34f, size.width - 40, {cx, 275});
+        addLabel(m_mainLayer, "Made by AwaKristal", "goldFont.fnt", 0.42f, 200, {cx, 262});
 
         float x[3] = {0.2f, 0.5f, 0.8f};
         for (int i = 0; i < 3; ++i) {
-            m_tabs[i] = this->addButton(m_buttonMenu, TABS[i], 0.62f, {size.width * x[i], size.height - 58},
-                menu_selector(LimonPopup::onTab), i);
+            m_tabs[i] = makeButton(m_buttonMenu, TABS[i], 0.58f, {size.width * x[i], 241},
+                this, menu_selector(LimonPopup::onTab), "GJ_button_01.png", i);
         }
-        this->addButton(m_buttonMenu, "Website", 0.5f, {size.width - 60, 28},
-            menu_selector(LimonPopup::onWebsite));
+        makeButton(m_buttonMenu, "GDDL", 0.5f, {size.width - 145, 26},
+            this, menu_selector(LimonPopup::onGddl), "GJ_button_02.png");
+        makeButton(m_buttonMenu, "Website", 0.5f, {size.width - 60, 26},
+            this, menu_selector(LimonPopup::onWebsite));
 
-        this->addButton(m_buttonMenu, "GDDL", 0.5f, {size.width - 145, 28},
-            menu_selector(LimonPopup::onGddlSite));
+        m_search = TextInput::create(300.f, "Search...");
+        m_search->setScale(0.68f);
+        m_search->setCommonFilter(CommonFilter::Any);
+        m_search->setPosition({125, 212});
+        m_search->setCallback([this](std::string const& text) {
+            m_query = keyOf(text);
+            this->render();
+        });
+        m_mainLayer->addChild(m_search, 5);
 
-        m_boardMenu = CCMenu::create();
-        m_boardMenu->setPosition({0, 0});
-        this->addButton(m_boardMenu, "Points", 0.5f, {60, 28}, menu_selector(LimonPopup::onBoard), 0);
-        this->addButton(m_boardMenu, "Most Beaten", 0.5f, {170, 28}, menu_selector(LimonPopup::onBoard), 1);
-        m_mainLayer->addChild(m_boardMenu, 10);
+        m_optionMenu = CCMenu::create();
+        m_optionMenu->setPosition({0, 0});
+        m_mainLayer->addChild(m_optionMenu, 10);
 
         m_content = CCNode::create();
         m_mainLayer->addChild(m_content);
 
+        this->buildOptions();
         this->render();
         this->fetchData();
+    }
+
+    // Filtros de Levels o selector de Leaderboards. El activo sale en celeste
+    void buildOptions() {
+        m_optionMenu->removeAllChildren();
+        if (m_tab == 0) {
+            char const* names[4] = {"All", "Top 3", "Top 5", "Top 10"};
+            float x[4] = {258, 298, 346, 399};
+            for (int i = 0; i < 4; ++i) {
+                makeButton(m_optionMenu, names[i], 0.35f, {x[i], 212}, this,
+                    menu_selector(LimonPopup::onFilter),
+                    m_filter == FILTERS[i] ? "GJ_button_02.png" : "GJ_button_04.png", FILTERS[i]);
+            }
+        } else if (m_tab == 1) {
+            makeButton(m_optionMenu, "Points", 0.4f, {285, 212}, this,
+                menu_selector(LimonPopup::onBoard),
+                m_byBeaten ? "GJ_button_04.png" : "GJ_button_02.png", 0);
+            makeButton(m_optionMenu, "Levels Beaten", 0.4f, {375, 212}, this,
+                menu_selector(LimonPopup::onBoard),
+                m_byBeaten ? "GJ_button_02.png" : "GJ_button_04.png", 1);
+        }
     }
 
     void fetchData() {
@@ -538,48 +675,73 @@ class LimonPopup : public Popup {
 
     void onTab(CCObject* sender) {
         m_tab = sender->getTag();
+        m_query.clear();
+        m_search->setString("");
+        this->buildOptions();
+        this->render();
+    }
+
+    void onFilter(CCObject* sender) {
+        m_filter = sender->getTag();
+        this->buildOptions();
         this->render();
     }
 
     void onBoard(CCObject* sender) {
         m_byBeaten = sender->getTag() == 1;
+        this->buildOptions();
         this->render();
     }
 
-    void onWebsite(CCObject*) {
-        web::openLinkInBrowser(WEBSITE_URL);
-    }
+    void onGddl(CCObject*) { GddlPopup::create()->show(); }
+    void onWebsite(CCObject*) { web::openLinkInBrowser(WEBSITE_URL); }
 
-    void onGddlSite(CCObject*) {
-        web::openLinkInBrowser("https://gdladder.com");
+    // "5", "#5" o "top 5" busca por posicion; lo demas busca en los textos
+    bool matches(int place, std::vector<std::string> const& texts) const {
+        if (m_query.empty()) return true;
+        auto number = m_query;
+        if (number.starts_with("top")) number = trim(number.substr(3));
+        else if (number.starts_with("#")) number = number.substr(1);
+        if (isNumber(number)) return utils::numFromString<int>(number).unwrapOr(-1) == place;
+        for (auto const& t : texts) {
+            if (keyOf(t).find(m_query) != std::string::npos) return true;
+        }
+        return false;
     }
 
     void render() {
         m_content->removeAllChildren();
         for (int i = 0; i < 3; ++i) {
             m_tabs[i]->setNormalImage(ButtonSprite::create(TABS[i], "bigFont.fnt",
-                i == m_tab ? "GJ_button_02.png" : "GJ_button_01.png", 0.62f));
+                i == m_tab ? "GJ_button_02.png" : "GJ_button_01.png", 0.58f));
         }
-        m_boardMenu->setVisible(m_tab == 1);
-        m_boardMenu->setEnabled(m_tab == 1);
 
         auto size = m_mainLayer->getContentSize();
         auto& store = Store::get();
-        bool ready = m_tab == 0 ? store.hasLevels : store.hasLevels && store.hasUsers;
-        bool failed = m_tab == 0 ? m_levelsFailed : m_levelsFailed || m_usersFailed;
+
+        addLabel(m_content, fmt::format("{} ranked levels  |  {} users",
+            store.hasLevels ? fmt::format("{}", store.levels.size()) : "...",
+            store.hasUsers ? fmt::format("{}", store.players.size()) : "..."),
+            "goldFont.fnt", 0.48f, 250, {20, 26}, {0.f, 0.5f});
 
         auto message = [&](std::string const& text) {
-            addLabel(m_content, text, "bigFont.fnt", 0.5f, 300, {size.width / 2, 135});
+            addLabel(m_content, text, "bigFont.fnt", 0.5f, 300, {size.width / 2, 122});
         };
+        bool ready = m_tab == 0 ? store.hasLevels : store.hasLevels && store.hasUsers;
+        bool failed = m_tab == 0 ? m_levelsFailed : m_levelsFailed || m_usersFailed;
         if (!ready) return message(failed ? "Could not load. Try again." : "Loading...");
 
         std::vector<Row> rows;
         if (m_tab == 0) {
-            for (auto const& l : store.levels) {
-                auto sub = fmt::format("By {}", l.creator);
+            for (size_t i = 0; i < store.levels.size(); ++i) {
+                auto const& l = store.levels[i];
+                if (m_filter > 0 && l.rank > m_filter) continue;
+                if (!this->matches(l.rank, {l.title, l.creator, l.verifier})) continue;
+                auto sub = fmt::format("By: {}", l.creator);
                 if (!l.tier.empty()) sub += fmt::format("  -  Tier {}", l.tier);
                 rows.push_back({fmt::format("#{} {}", l.rank, l.title), sub,
-                    fmt::format("{} pts", l.points)});
+                    fmt::format("{} pts", l.points),
+                    l.rank <= 3 ? l.rank : 0, static_cast<int>(i)});
             }
         } else {
             m_shownPlayers = store.players;
@@ -595,23 +757,28 @@ class LimonPopup : public Popup {
                         if (byBeaten) return an != bn ? an > bn : a.totalPoints > b.totalPoints;
                         return a.totalPoints != b.totalPoints ? a.totalPoints > b.totalPoints : an > bn;
                     });
-                if (m_shownPlayers.size() > 10) m_shownPlayers.resize(10);
             }
             for (size_t i = 0; i < m_shownPlayers.size(); ++i) {
                 auto const& p = m_shownPlayers[i];
+                int place = static_cast<int>(i) + 1;
+                int tag = static_cast<int>(i);
                 if (m_tab == 1) {
-                    rows.push_back({fmt::format("#{} {}", i + 1, p.username),
-                        fmt::format("{} beaten", p.beaten.size()),
-                        m_byBeaten ? "" : fmt::format("{} pts", p.totalPoints)});
+                    if (!this->matches(place, {p.username})) continue;
+                    rows.push_back({fmt::format("#{} {}", place, p.username), "",
+                        m_byBeaten ? fmt::format("{} beaten", p.beaten.size())
+                                   : fmt::format("{} pts", p.totalPoints),
+                        place <= 3 ? place : 0, tag});
                 } else {
+                    if (!m_query.empty() && keyOf(p.username).find(m_query) == std::string::npos) continue;
                     rows.push_back({p.username,
-                        fmt::format("{} beaten  -  {} records", p.beaten.size(), p.progress.size()), ""});
+                        fmt::format("{} beaten  -  {} records", p.beaten.size(), p.progress.size()),
+                        "", 0, tag});
                 }
             }
         }
-        if (rows.empty()) return message("Nothing here yet.");
+        if (rows.empty()) return message("No results.");
 
-        addList(m_content, rows, {25, 56}, size.width - 50, 156,
+        addList(m_content, rows, {25, 52}, size.width - 50, 140,
             this, menu_selector(LimonPopup::onRow));
     }
 
@@ -628,7 +795,7 @@ class LimonPopup : public Popup {
 public:
     static LimonPopup* create() {
         auto ret = new LimonPopup();
-        if (ret->init(450.f, 290.f, "GJ_square01.png")) {
+        if (ret->init(450.f, 310.f, "GJ_square01.png")) {
             ret->buildContent();
             ret->autorelease();
             return ret;
