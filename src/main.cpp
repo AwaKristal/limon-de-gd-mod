@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cctype>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -386,6 +387,68 @@ namespace {
         return node;
     }
 
+    float textWidth(std::string const& text) {
+        return CCLabelBMFont::create(text.c_str(), "bigFont.fnt")->getContentSize().width;
+    }
+
+    // GD's bitmap labels do not wrap reliably, so lines are split by hand.
+    std::vector<std::string> wrapText(std::string const& text, float limit) {
+        std::vector<std::string> lines;
+        std::istringstream words(text);
+        std::string word, line;
+        while (words >> word) {
+            auto candidate = line.empty() ? word : line + " " + word;
+            if (textWidth(candidate) <= limit) {
+                line = candidate;
+                continue;
+            }
+            if (!line.empty()) lines.push_back(line);
+            // Cut words that are wider than a whole line (never inside a UTF-8 character).
+            while (textWidth(word) > limit && word.size() > 1) {
+                size_t cut = word.size() - 1;
+                while (cut > 1 && (textWidth(word.substr(0, cut)) > limit ||
+                       (static_cast<unsigned char>(word[cut]) & 0xC0) == 0x80)) --cut;
+                lines.push_back(word.substr(0, cut));
+                word = word.substr(cut);
+            }
+            line = word;
+        }
+        if (!line.empty()) lines.push_back(line);
+        return lines;
+    }
+
+    // Draws text in at most maxLines lines, shrinking it until it fits. Centred on pos.y.
+    void addWrapped(CCNode* parent, std::string const& text, float scale, float maxWidth,
+                    size_t maxLines, float gap, CCPoint pos, CCPoint anchor = {0.5f, 0.5f}) {
+        auto lines = wrapText(text, maxWidth / scale);
+        while (lines.size() > maxLines && scale > 0.14f) {
+            scale -= 0.01f;
+            lines = wrapText(text, maxWidth / scale);
+        }
+        float top = pos.y + (lines.size() - 1.f) * gap / 2;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            auto label = CCLabelBMFont::create(lines[i].c_str(), "bigFont.fnt");
+            label->setScale(scale);
+            label->setAnchorPoint(anchor);
+            label->setPosition({pos.x, top - i * gap});
+            parent->addChild(label, 1);
+        }
+    }
+
+    // Fills a w x h rectangle with the picture, zoomed a little to hide dark edges.
+    CCNode* cropToFrame(CCSprite* spr, float w, float h) {
+        auto s = spr->getContentSize();
+        spr->setScale(std::max(w / s.width, h / s.height) * 1.06f);
+        spr->setPosition({0, 0});
+        CCPoint corners[4] = {
+            ccp(-w / 2, -h / 2), ccp(w / 2, -h / 2), ccp(w / 2, h / 2), ccp(-w / 2, h / 2)};
+        auto stencil = CCDrawNode::create();
+        stencil->drawPolygon(corners, 4, {1.f, 1.f, 1.f, 1.f}, 0.f, {1.f, 1.f, 1.f, 1.f});
+        auto clip = CCClippingNode::create(stencil);
+        clip->addChild(spr);
+        return clip;
+    }
+
     void addPager(CCNode* parent, CCMenu* menu, int page, int pages, CCPoint pos,
                   CCObject* target, SEL_MenuHandler selector, int prevTag, int nextTag) {
         if (pages <= 1) return;
@@ -582,15 +645,18 @@ class LevelDetailPopup : public Popup {
 
     void showImageText(char const* text) {
         m_imageBox->removeAllChildren();
-        addLabel(m_imageBox, text, "bigFont.fnt", 0.45f, 200, {112, 63});
+        addLabel(m_imageBox, text, "bigFont.fnt", 0.45f, 190, {0, 0});
     }
 
     void loadImage() {
-        auto frame = CCLayerColor::create({0, 0, 0, 120}, 224, 126);
-        frame->setPosition({m_mainLayer->getContentSize().width / 2 - 112, 132});
-        m_mainLayer->addChild(frame);
+        float cx = m_mainLayer->getContentSize().width / 2;
+        // Card plus border, like the profile Showcase. Top 3 levels get a medal border.
+        ccColor3B border = m_level.rank >= 1 && m_level.rank <= 3 ? medalColor(m_level.rank) : ccColor3B{0, 0, 0};
+        addPanel(m_mainLayer, {222, 129}, {cx, 194}, {0, 0, 0}, 90);
+        addPanel(m_mainLayer, {214, 123}, {cx, 194}, border, 255);
         m_imageBox = CCNode::create();
-        frame->addChild(m_imageBox);
+        m_imageBox->setPosition({cx, 194});
+        m_mainLayer->addChild(m_imageBox, 1);
         this->showImageText("Loading...");
 
         auto req = web::WebRequest();
@@ -619,21 +685,10 @@ class LevelDetailPopup : public Popup {
     }
 
     void showImage(std::vector<uint8_t> data) {
-        if (data.empty()) return this->showImageText("No image");
-        auto img = new CCImage();
-        auto tex = new CCTexture2D();
-        if (img->initWithImageData(data.data(), static_cast<int>(data.size())) && tex->initWithImage(img)) {
-            auto spr = CCSprite::createWithTexture(tex);
-            auto s = spr->getContentSize();
-            spr->setScale(std::min(224.f / s.width, 126.f / s.height));
-            spr->setPosition({112, 63});
-            m_imageBox->removeAllChildren();
-            m_imageBox->addChild(spr);
-        } else {
-            this->showImageText("No image");
-        }
-        img->release();
-        tex->release();
+        auto spr = spriteFrom(std::move(data), 208.f, 117.f);
+        if (!spr) return this->showImageText("No image");
+        m_imageBox->removeAllChildren();
+        m_imageBox->addChild(cropToFrame(spr, 208.f, 117.f));
     }
 
     CCNode* paperIcon() {
@@ -848,6 +903,11 @@ class PlayerProfilePopup : public Popup {
                 box->addChild(clip);
                 return;
             }
+            if (box == m_showImageBox) {
+                box->removeAllChildren();
+                box->addChild(cropToFrame(spr, w, h));
+                return;
+            }
             box->removeAllChildren();
             box->addChild(spr);
         }
@@ -940,13 +1000,7 @@ class PlayerProfilePopup : public Popup {
 
         if (m_player.showcaseNote.empty()) return;
         addPanel(m_mainLayer, {170, 40}, {110, 42}, {0, 0, 0}, 100);
-        // Wraps onto several lines, then shrinks if it still does not fit.
-        auto note = CCLabelBMFont::create(m_player.showcaseNote.c_str(), "bigFont.fnt",
-            160.f / 0.3f, kCCTextAlignmentCenter);
-        auto size = note->getContentSize();
-        note->setScale(std::min({0.3f, 162.f / std::max(size.width, 1.f), 36.f / std::max(size.height, 1.f)}));
-        note->setPosition({110, 42});
-        m_mainLayer->addChild(note, 1);
+        addWrapped(m_mainLayer, m_player.showcaseNote, 0.3f, 156.f, 3, 10.f, {110, 42});
     }
 
     void showList() {
@@ -1000,8 +1054,8 @@ class PlayerProfilePopup : public Popup {
         this->loadField(fmt::format(AVATAR_URL, m_player.id), "avatarBase64", m_avatarBox, 52.f, 52.f,
             m_avatarTask, m_avatarFileTask, DEFAULT_AVATAR_URL);
 
-        addLabel(m_mainLayer, m_player.bio.empty() ? "No bio yet." : m_player.bio,
-            "bigFont.fnt", 0.38f, 355, {85, 256}, {0.f, 0.5f});
+        addWrapped(m_mainLayer, m_player.bio.empty() ? std::string("No bio yet.") : m_player.bio,
+            0.38f, 355.f, 3, 9.f, {85, 257}, {0.f, 0.5f});
         auto place = [&](bool byBeaten) {
             int n = store.placeOf(m_player.id, byBeaten);
             return n ? fmt::format("Top {}", n) : std::string("Unranked");
@@ -1165,19 +1219,25 @@ class LimonPopup : public Popup {
     void buildOptions() {
         m_optionMenu->removeAllChildren();
         if (m_tab == 0) {
+            // 40 x 40 is the button texture's own size, so its corners are not squashed.
             auto face = CCScale9Sprite::create(m_pickingSearch ? "GJ_button_02.png" : "GJ_button_01.png");
-            face->setContentSize({32, 32});
-            auto plus = CCLabelBMFont::create("+", "bigFont.fnt");
-            plus->setScale(0.8f);
-            plus->setPosition({16, 17});
-            face->addChild(plus);
-            face->setScale(0.56f); // 18 x 18 on screen
+            face->setContentSize({40, 40});
+            auto bar = [face](CCPoint pos, float w, float h, ccColor4B color) {
+                auto layer = CCLayerColor::create(color, w, h);
+                layer->setPosition(pos);
+                face->addChild(layer);
+            };
+            bar({9, 15}, 22, 10, {0, 0, 0, 255});
+            bar({15, 9}, 10, 22, {0, 0, 0, 255});
+            bar({11, 17}, 18, 6, {255, 255, 255, 255});
+            bar({17, 11}, 6, 18, {255, 255, 255, 255});
+            face->setScale(0.525f); // 21 x 21, as tall as the filter buttons
             auto holder = CCNode::create();
-            holder->setContentSize({18, 18});
-            face->setPosition({9, 9});
+            holder->setContentSize({21, 21});
+            face->setPosition({10.5f, 10.5f});
             holder->addChild(face);
             auto button = CCMenuItemSpriteExtra::create(holder, this, menu_selector(LimonPopup::onSearchMenu));
-            button->setPosition({220, 212});
+            button->setPosition({221.5f, 212});
             m_optionMenu->addChild(button);
         }
         if (m_tab == 0 && m_pickingSearch) {
