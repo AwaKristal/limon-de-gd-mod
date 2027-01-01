@@ -1019,6 +1019,8 @@ class LimonPopup : public Popup {
     int m_tab = 0;
     int m_filter = 0;
     bool m_byBeaten = false;
+    int m_searchBy = 0; // 0 name, 1 creator, 2 verifier, 3 position
+    bool m_pickingSearch = false;
     bool m_levelsFailed = false;
     bool m_usersFailed = false;
 
@@ -1088,10 +1090,10 @@ class LimonPopup : public Popup {
             m_buttonMenu->addChild(imageButton);
         });
 
-        m_search = TextInput::create(300.f, "Search...");
+        m_search = TextInput::create(272.f, "Search by name...");
         m_search->setScale(0.68f);
         m_search->setCommonFilter(CommonFilter::Any);
-        m_search->setPosition({125, 212});
+        m_search->setPosition({117, 212});
         m_search->setCallback([this](std::string const& text) {
             m_query = keyOf(text);
             this->render();
@@ -1113,6 +1115,19 @@ class LimonPopup : public Popup {
     void buildOptions() {
         m_optionMenu->removeAllChildren();
         if (m_tab == 0) {
+            makeWideButton(m_optionMenu, "+", 20, {219, 212}, this,
+                menu_selector(LimonPopup::onSearchMenu),
+                m_pickingSearch ? "GJ_button_02.png" : "GJ_button_01.png", 0);
+        }
+        if (m_tab == 0 && m_pickingSearch) {
+            char const* names[4] = {"Name", "Creator", "Verifier", "Top #"};
+            float x[4] = {257, 306, 355, 404};
+            for (int i = 0; i < 4; ++i) {
+                makeWideButton(m_optionMenu, names[i], 46, {x[i], 212}, this,
+                    menu_selector(LimonPopup::onSearchBy),
+                    m_searchBy == i ? "GJ_button_02.png" : "GJ_button_04.png", i);
+            }
+        } else if (m_tab == 0) {
             char const* names[4] = {"All", "Top 3", "Top 5", "Top 10"};
             float x[4] = {257, 306, 355, 404};
             for (int i = 0; i < 4; ++i) {
@@ -1151,8 +1166,43 @@ class LimonPopup : public Popup {
         m_tab = sender->getTag();
         m_query.clear();
         m_search->setString("");
+        m_pickingSearch = false;
+        this->updatePlaceholder();
         this->buildOptions();
         this->render();
+    }
+
+    void updatePlaceholder() {
+        char const* texts[4] = {"Search by name...", "Search by creator...",
+            "Search by verifier...", "Search by position..."};
+        m_search->setPlaceholder(m_tab == 0 ? texts[m_searchBy] : "Search...");
+    }
+
+    void onSearchMenu(CCObject*) {
+        m_pickingSearch = !m_pickingSearch;
+        this->buildOptions();
+    }
+
+    void onSearchBy(CCObject* sender) {
+        m_searchBy = sender->getTag();
+        m_pickingSearch = false;
+        m_query.clear();
+        m_search->setString("");
+        this->updatePlaceholder();
+        this->buildOptions();
+        this->render();
+    }
+
+    bool matchesLevel(Level const& l) const {
+        if (m_query.empty()) return true;
+        if (m_searchBy == 3) {
+            auto number = m_query;
+            if (number.starts_with("top")) number = trim(number.substr(3));
+            else if (number.starts_with("#")) number = number.substr(1);
+            return isNumber(number) && utils::numFromString<int>(number).unwrapOr(-1) == l.rank;
+        }
+        auto const& value = m_searchBy == 1 ? l.creator : m_searchBy == 2 ? l.verifier : l.title;
+        return keyOf(value).starts_with(m_query);
     }
 
     void onFilter(CCObject* sender) {
@@ -1209,7 +1259,7 @@ class LimonPopup : public Popup {
             for (size_t i = 0; i < store.levels.size(); ++i) {
                 auto const& l = store.levels[i];
                 if (m_filter > 0 && l.rank > m_filter) continue;
-                if (!this->matches(l.rank, {l.title})) continue;
+                if (!this->matchesLevel(l)) continue;
                 auto sub = fmt::format("By: {}", l.creator);
                 if (!l.tier.empty()) sub += fmt::format("  -  Tier {}", l.tier);
                 rows.push_back({fmt::format("#{} {}", l.rank, l.title), sub,
