@@ -1,5 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/LevelSearchLayer.hpp>
+#include <Geode/modify/LevelInfoLayer.hpp>
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/web.hpp>
@@ -22,10 +23,14 @@ namespace {
         "&mask.fieldPaths=rank&mask.fieldPaths=points&mask.fieldPaths=title&mask.fieldPaths=creator&mask.fieldPaths=verifier&mask.fieldPaths=victors&mask.fieldPaths=levelId&mask.fieldPaths=gddlTier&mask.fieldPaths=showcaseUrl";
     constexpr auto USERS_URL =
         "https://firestore.googleapis.com/v1/projects/limon-de-geometry-dash/databases/(default)/documents/users?pageSize=300"
-        "&mask.fieldPaths=username&mask.fieldPaths=bio&mask.fieldPaths=passedLevels&mask.fieldPaths=levelRecords";
+        "&mask.fieldPaths=username&mask.fieldPaths=bio&mask.fieldPaths=passedLevels&mask.fieldPaths=levelRecords&mask.fieldPaths=showcaseLevel";
 
     constexpr auto IMAGE_URL =
         "https://firestore.googleapis.com/v1/projects/limon-de-geometry-dash/databases/(default)/documents/levels/{}?mask.fieldPaths=img";
+
+    constexpr auto AVATAR_URL =
+        "https://firestore.googleapis.com/v1/projects/limon-de-geometry-dash/databases/(default)/documents/users/{}?mask.fieldPaths=avatarBase64";
+    constexpr auto DEFAULT_AVATAR_URL = "https://i.ibb.co/PSRC1PD/Espeakbrodal.jpg";
 
     constexpr auto LOGO_URL = "https://i.ibb.co/7JgfGqR3/boton-LDGD.png";
     CCTexture2D* g_logo = nullptr;
@@ -132,7 +137,7 @@ namespace {
     };
 
     struct Player {
-        std::string username, bio;
+        std::string id, username, bio, showcaseTitle, showcaseNote;
         std::vector<std::string> passed;
         std::vector<Record> records;
         std::vector<std::string> beaten;
@@ -149,6 +154,35 @@ namespace {
         static Store& get() {
             static Store inst;
             return inst;
+        }
+
+        Level const* findLevel(std::string const& title) const {
+            for (auto const& l : levels) {
+                if (keyOf(l.title) == keyOf(title)) return &l;
+            }
+            return nullptr;
+        }
+
+        // Same order as the Leaderboards tab.
+        std::vector<Player> board(bool byBeaten) const {
+            auto out = players;
+            std::erase_if(out, [byBeaten](Player const& p) {
+                return byBeaten ? p.beaten.empty() : p.totalPoints == 0;
+            });
+            std::stable_sort(out.begin(), out.end(), [byBeaten](Player const& a, Player const& b) {
+                auto an = a.beaten.size(), bn = b.beaten.size();
+                if (byBeaten) return an != bn ? an > bn : a.totalPoints > b.totalPoints;
+                return a.totalPoints != b.totalPoints ? a.totalPoints > b.totalPoints : an > bn;
+            });
+            return out;
+        }
+
+        int placeOf(std::string const& id, bool byBeaten) const {
+            auto list = this->board(byBeaten);
+            for (size_t i = 0; i < list.size(); ++i) {
+                if (list[i].id == id) return static_cast<int>(i) + 1;
+            }
+            return 0;
         }
 
         void recompute() {
@@ -191,6 +225,12 @@ namespace {
                     p.progress.push_back(r);
                     p.totalPoints += worth(k) * r.percentage / 100;
                 }
+                // Hardest first (best rank); unranked levels go last.
+                std::stable_sort(p.beaten.begin(), p.beaten.end(), [this](std::string const& a, std::string const& b) {
+                    auto x = this->findLevel(a);
+                    auto y = this->findLevel(b);
+                    return (x ? x->rank : 99999) < (y ? y->rank : 99999);
+                });
                 std::sort(p.progress.begin(), p.progress.end(), [](Record const& a, Record const& b) {
                     return a.percentage > b.percentage;
                 });
@@ -234,9 +274,16 @@ namespace {
             if (!doc.contains("fields")) continue;
             auto const& f = doc["fields"];
             Player p;
+            p.id = docId(doc);
             p.username = getString(f, "username");
             if (p.username.empty()) p.username = "Player " + docId(doc).substr(0, 5);
             p.bio = getString(f, "bio");
+            if (f.contains("showcaseLevel") && f["showcaseLevel"].contains("mapValue") &&
+                f["showcaseLevel"]["mapValue"].contains("fields")) {
+                auto const& sc = f["showcaseLevel"]["mapValue"]["fields"];
+                p.showcaseTitle = getString(sc, "levelTitle");
+                p.showcaseNote = getString(sc, "note");
+            }
             for (auto const& item : getArray(f, "passedLevels")) {
                 p.passed.push_back(item["stringValue"].asString().unwrapOr(""));
             }
@@ -280,6 +327,41 @@ namespace {
         btn->m_baseScale = s;
     }
 
+
+    CCMenuItemSpriteExtra* makeWideButton(CCMenu* menu, char const* text, int width, CCPoint pos,
+                                          CCObject* target, SEL_MenuHandler selector,
+                                          char const* bg, int tag) {
+        auto btn = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create(text, width, true, "bigFont.fnt", bg, 30.f, 0.6f), target, selector);
+        btn->setPosition(pos);
+        btn->setTag(tag);
+        menu->addChild(btn);
+        shrink(btn, static_cast<float>(width), 23.f);
+        return btn;
+    }
+
+    CCSprite* spriteFrom(std::vector<uint8_t> data, float maxW, float maxH) {
+        if (data.empty()) return nullptr;
+        auto img = new CCImage();
+        auto tex = new CCTexture2D();
+        CCSprite* spr = nullptr;
+        if (img->initWithImageData(data.data(), static_cast<int>(data.size())) && tex->initWithImage(img)) {
+            spr = CCSprite::createWithTexture(tex);
+            auto s = spr->getContentSize();
+            spr->setScale(std::min(maxW / s.width, maxH / s.height));
+        }
+        img->release();
+        tex->release();
+        return spr;
+    }
+
+    std::vector<uint8_t> decodeDataUrl(std::string const& source) {
+        auto comma = source.find(',');
+        if (comma == std::string::npos) return {};
+        auto data = utils::base64::decode(source.substr(comma + 1), utils::base64::Base64Variant::Normal);
+        if (data.isErr()) return {};
+        return data.unwrap();
+    }
 
     void addPager(CCNode* parent, CCMenu* menu, int page, int pages, CCPoint pos,
                   CCObject* target, SEL_MenuHandler selector, int prevTag, int nextTag) {
@@ -563,8 +645,26 @@ class LevelDetailPopup : public Popup {
     }
 
     void buildContent() {
-        this->setTitle(fmt::format("#{} {}", m_level.rank, m_level.title));
         auto size = m_mainLayer->getContentSize();
+        if (m_level.rank >= 1 && m_level.rank <= 3) {
+            ccColor3B const fills[3] = {{190, 140, 10}, {122, 136, 165}, {150, 78, 30}};
+            auto fill = CCScale9Sprite::create("square02b_001.png");
+            fill->setColor(fills[m_level.rank - 1]);
+            fill->setContentSize({size.width - 12, size.height - 12});
+            fill->setPosition(size / 2);
+            m_mainLayer->addChild(fill, -1);
+            m_mainLayer->reorderChild(m_bgSprite, -2);
+        }
+        this->setTitle(fmt::format("#{} {}", m_level.rank, m_level.title));
+        if (m_level.rank >= 1 && m_level.rank <= 3) {
+            // Only the "#N" characters take the medal colour.
+            auto count = static_cast<int>(fmt::format("#{}", m_level.rank).size());
+            for (int i = 0; i < count; ++i) {
+                if (auto ch = static_cast<CCSprite*>(m_title->getChildByTag(i))) {
+                    ch->setColor(medalColor(m_level.rank));
+                }
+            }
+        }
         // Keep the level-detail close button fully inside the popup.
         if (m_closeBtn) m_closeBtn->setPosition({14.f, size.height - 14.f});
         float cx = size.width / 2;
@@ -702,67 +802,182 @@ public:
 
 class PlayerProfilePopup : public Popup {
     Player m_player;
-
-    std::vector<std::string> m_records;
-
     CCNode* m_pageNode = nullptr;
     CCMenu* m_pageMenu = nullptr;
+    CCNode* m_avatarBox = nullptr;
+    CCNode* m_showImageBox = nullptr;
+    int m_list = 0;
     int m_pages[2] = {0, 0};
+    async::TaskHolder<web::WebResponse> m_avatarTask;
+    async::TaskHolder<web::WebResponse> m_avatarFileTask;
+    async::TaskHolder<web::WebResponse> m_showTask;
+    async::TaskHolder<web::WebResponse> m_showFileTask;
 
-    void addColumn(std::string const& title, std::vector<std::string> const& lines, float x, int column) {
-        addLabel(m_pageNode, title, "goldFont.fnt", 0.65f, 180, {x, 168});
-        if (lines.empty()) addLabel(m_pageNode, "None yet", "bigFont.fnt", 0.4f, 180, {x, 146});
-        size_t first = m_pages[column] * 5;
-        size_t last = std::min(lines.size(), first + 5);
-        for (size_t i = first; i < last; ++i) {
-            addLabel(m_pageNode, fmt::format("{}. {}", i + 1, lines[i]), "bigFont.fnt", 0.38f, 180,
-                {x, 146.f - (i - first) * 18.f});
+    void put(CCNode* box, std::vector<uint8_t> data, float w, float h) {
+        if (auto spr = spriteFrom(std::move(data), w, h)) {
+            box->removeAllChildren();
+            box->addChild(spr);
         }
-        addPager(m_pageNode, m_pageMenu, m_pages[column], pageCount(lines.size()), {x, 45},
-            this, menu_selector(PlayerProfilePopup::onPage), column * 2, column * 2 + 1);
     }
 
-    void showColumns() {
+    // Reads an image field (data URL or web link) from a Firestore document.
+    void loadField(std::string const& url, char const* field, CCNode* box, float w, float h,
+                   async::TaskHolder<web::WebResponse>& task, async::TaskHolder<web::WebResponse>& fileTask,
+                   std::string const& fallback) {
+        auto req = web::WebRequest();
+        task.spawn(req.get(url), [this, field, box, w, h, &fileTask, fallback](web::WebResponse res) {
+            std::string source;
+            auto json = res.json();
+            if (res.ok() && json.isOk()) {
+                auto root = json.unwrap();
+                if (root.contains("fields")) source = trim(getString(root["fields"], field));
+            }
+            if (source.starts_with("data:")) return this->put(box, decodeDataUrl(source), w, h);
+            if (!source.starts_with("http")) source = fallback;
+            if (source.empty()) return;
+            auto download = web::WebRequest();
+            fileTask.spawn(download.get(source), [this, box, w, h](web::WebResponse file) {
+                if (file.ok()) this->put(box, file.data(), w, h);
+            });
+        });
+    }
+
+    void addLink(CCMenu* menu, std::string const& text, float maxWidth, CCPoint pos,
+                 std::string const& title, ccColor3B color = {255, 255, 255}) {
+        auto label = CCLabelBMFont::create(text.c_str(), "bigFont.fnt");
+        label->limitLabelWidth(maxWidth, 0.38f, 0.2f);
+        label->setColor(color);
+        auto node = CCNode::create();
+        node->setContentSize(label->getScaledContentSize() + CCSize{6, 4});
+        label->setPosition(node->getContentSize() / 2);
+        node->addChild(label);
+        auto btn = CCMenuItemSpriteExtra::create(node, this, menu_selector(PlayerProfilePopup::onLevel));
+        btn->setPosition(pos);
+        btn->setUserObject(CCString::create(title));
+        menu->addChild(btn);
+    }
+
+    void onLevel(CCObject* sender) {
+        auto title = static_cast<CCString*>(static_cast<CCNode*>(sender)->getUserObject());
+        if (auto level = Store::get().findLevel(title->getCString())) {
+            LevelDetailPopup::create(*level)->show();
+        } else {
+            Notification::create("This level is not ranked on LDGD", NotificationIcon::Info)->show();
+        }
+    }
+
+    int percentOf(std::string const& title) const {
+        for (auto const& t : m_player.beaten) {
+            if (keyOf(t) == keyOf(title)) return 100;
+        }
+        for (auto const& r : m_player.progress) {
+            if (keyOf(r.title) == keyOf(title)) return r.percentage;
+        }
+        return 0;
+    }
+
+    void buildShowcase() {
+        auto frame = CCLayerColor::create({0, 0, 0, 80}, 180, 180);
+        frame->setPosition({18, 20});
+        m_mainLayer->addChild(frame);
+        addLabel(m_mainLayer, "Showcase", "goldFont.fnt", 0.6f, 170, {108, 188});
+
+        int pct = this->percentOf(m_player.showcaseTitle);
+        if (m_player.showcaseTitle.empty() || pct == 0) {
+            addLabel(m_mainLayer, "No showcase yet", "bigFont.fnt", 0.4f, 165, {108, 110});
+            return;
+        }
+        m_showImageBox = CCNode::create();
+        m_showImageBox->setPosition({108, 130});
+        m_mainLayer->addChild(m_showImageBox, 1);
+        addLabel(m_showImageBox, "No image", "bigFont.fnt", 0.35f, 150, {0, 0});
+        if (auto level = Store::get().findLevel(m_player.showcaseTitle)) {
+            this->loadField(fmt::format(IMAGE_URL, level->doc), "img", m_showImageBox, 164.f, 92.f,
+                m_showTask, m_showFileTask, "");
+        }
+        auto menu = CCMenu::create();
+        menu->setPosition({0, 0});
+        m_mainLayer->addChild(menu, 10);
+        this->addLink(menu, m_player.showcaseTitle, 92, {72, 70}, m_player.showcaseTitle);
+        addLabel(m_mainLayer, pct == 100 ? std::string("100% Beaten") : fmt::format("{}%", pct),
+            "goldFont.fnt", 0.4f, 66, {192, 70}, {1.f, 0.5f});
+        if (!m_player.showcaseNote.empty()) {
+            addLabel(m_mainLayer, m_player.showcaseNote, "bigFont.fnt", 0.32f, 166, {108, 45});
+        }
+    }
+
+    void showList() {
         m_pageNode->removeAllChildren();
         m_pageMenu->removeAllChildren();
-        float width = m_mainLayer->getContentSize().width;
-        this->addColumn("Beaten Levels", m_player.beaten, width * 0.27f, 0);
-        this->addColumn("Records", m_records, width * 0.73f, 1);
+        char const* names[2] = {"Beaten", "Records"};
+        for (int i = 0; i < 2; ++i) {
+            makeWideButton(m_pageMenu, names[i], 100, {270.f + i * 112.f, 160}, this,
+                menu_selector(PlayerProfilePopup::onList),
+                m_list == i ? "GJ_button_02.png" : "GJ_button_04.png", i);
+        }
+        size_t total = m_list == 0 ? m_player.beaten.size() : m_player.progress.size();
+        if (!total) addLabel(m_pageNode, "None yet", "bigFont.fnt", 0.4f, 200, {326, 120});
+        size_t first = m_pages[m_list] * 5;
+        size_t last = std::min(total, first + 5);
+        for (size_t i = first; i < last; ++i) {
+            auto title = m_list == 0 ? m_player.beaten[i] : m_player.progress[i].title;
+            auto text = m_list == 0 ? fmt::format("{}. {}", i + 1, title)
+                : fmt::format("{}. {} ({}%)", i + 1, title, m_player.progress[i].percentage);
+            this->addLink(m_pageMenu, text, 225, {326, 134.f - (i - first) * 19.f}, title);
+        }
+        addPager(m_pageNode, m_pageMenu, m_pages[m_list], pageCount(total), {326, 30},
+            this, menu_selector(PlayerProfilePopup::onPage), 0, 1);
+    }
+
+    void onList(CCObject* sender) {
+        m_list = sender->getTag();
+        this->showList();
     }
 
     void onPage(CCObject* sender) {
-        int tag = sender->getTag();
-        m_pages[tag / 2] += tag % 2 == 0 ? -1 : 1;
-        this->showColumns();
+        m_pages[m_list] += sender->getTag() == 0 ? -1 : 1;
+        this->showList();
     }
 
     void buildContent() {
         this->setTitle(m_player.username);
-        auto size = m_mainLayer->getContentSize();
-        float cx = size.width / 2;
+        auto& store = Store::get();
+
+        m_avatarBox = CCNode::create();
+        m_avatarBox->setPosition({48, 243});
+        m_mainLayer->addChild(m_avatarBox, 1);
+        addLabel(m_avatarBox, "...", "bigFont.fnt", 0.5f, 50, {0, 0});
+        this->loadField(fmt::format(AVATAR_URL, m_player.id), "avatarBase64", m_avatarBox, 52.f, 52.f,
+            m_avatarTask, m_avatarFileTask, DEFAULT_AVATAR_URL);
+
+        addLabel(m_mainLayer, m_player.bio.empty() ? "No bio yet." : m_player.bio,
+            "bigFont.fnt", 0.38f, 355, {85, 256}, {0.f, 0.5f});
+        auto place = [&](bool byBeaten) {
+            int n = store.placeOf(m_player.id, byBeaten);
+            return n ? fmt::format("Top {}", n) : std::string("Unranked");
+        };
+        addLabel(m_mainLayer, fmt::format("{} on Points  |  {} on Levels Beaten", place(false), place(true)),
+            "goldFont.fnt", 0.5f, 355, {85, 236}, {0.f, 0.5f});
+
+        this->buildShowcase();
 
         addLabel(m_mainLayer, fmt::format("Beaten: {}  |  Records: {}  |  {} pts",
             m_player.beaten.size(), m_player.progress.size(), m_player.totalPoints),
-            "goldFont.fnt", 0.65f, size.width - 40, {cx, 214});
-        addLabel(m_mainLayer, m_player.bio.empty() ? "No bio yet." : m_player.bio,
-            "bigFont.fnt", 0.38f, size.width - 40, {cx, 192});
+            "goldFont.fnt", 0.5f, 230, {326, 188});
 
-        for (auto const& r : m_player.progress) {
-            m_records.push_back(fmt::format("{} ({}%)", r.title, r.percentage));
-        }
         m_pageNode = CCNode::create();
         m_mainLayer->addChild(m_pageNode);
         m_pageMenu = CCMenu::create();
         m_pageMenu->setPosition({0, 0});
         m_mainLayer->addChild(m_pageMenu, 10);
-        this->showColumns();
+        this->showList();
     }
 
 public:
     static PlayerProfilePopup* create(Player const& player) {
         auto ret = new PlayerProfilePopup();
         ret->m_player = player;
-        if (ret->init(420.f, 270.f, "GJ_square01.png")) {
+        if (ret->init(460.f, 300.f, "GJ_square01.png")) {
             ret->buildContent();
             ret->autorelease();
             return ret;
@@ -899,22 +1114,19 @@ class LimonPopup : public Popup {
         m_optionMenu->removeAllChildren();
         if (m_tab == 0) {
             char const* names[4] = {"All", "Top 3", "Top 5", "Top 10"};
-            float x[4] = {250, 294, 338, 382};
+            float x[4] = {257, 306, 355, 404};
             for (int i = 0; i < 4; ++i) {
-                auto btn = makeButton(m_optionMenu, names[i], 0.37f, {x[i], 212}, this,
+                makeWideButton(m_optionMenu, names[i], 46, {x[i], 212}, this,
                     menu_selector(LimonPopup::onFilter),
                     m_filter == FILTERS[i] ? "GJ_button_02.png" : "GJ_button_04.png", FILTERS[i]);
-                shrink(btn, 50.f, 22.f);
             }
         } else if (m_tab == 1) {
-            auto points = makeButton(m_optionMenu, "Points", 0.41f, {270, 212}, this,
+            makeWideButton(m_optionMenu, "Points", 80, {276, 212}, this,
                 menu_selector(LimonPopup::onBoard),
                 m_byBeaten ? "GJ_button_04.png" : "GJ_button_02.png", 0);
-            shrink(points, 78.f, 22.f);
-            auto beaten = makeButton(m_optionMenu, "Levels Beaten", 0.41f, {382, 212}, this,
+            makeWideButton(m_optionMenu, "Levels Beaten", 104, {374, 212}, this,
                 menu_selector(LimonPopup::onBoard),
                 m_byBeaten ? "GJ_button_02.png" : "GJ_button_04.png", 1);
-            shrink(beaten, 92.f, 22.f);
         }
     }
 
@@ -1005,20 +1217,7 @@ class LimonPopup : public Popup {
                     l.rank <= 3 ? l.rank : 0, static_cast<int>(i)});
             }
         } else {
-            m_shownPlayers = store.players;
-            if (m_tab == 1) {
-                bool byBeaten = m_byBeaten;
-                std::erase_if(m_shownPlayers, [byBeaten](Player const& p) {
-                    return byBeaten ? p.beaten.empty() : p.totalPoints == 0;
-                });
-                std::stable_sort(m_shownPlayers.begin(), m_shownPlayers.end(),
-                    [byBeaten](Player const& a, Player const& b) {
-                        auto an = static_cast<int>(a.beaten.size());
-                        auto bn = static_cast<int>(b.beaten.size());
-                        if (byBeaten) return an != bn ? an > bn : a.totalPoints > b.totalPoints;
-                        return a.totalPoints != b.totalPoints ? a.totalPoints > b.totalPoints : an > bn;
-                    });
-            }
+            m_shownPlayers = m_tab == 1 ? store.board(m_byBeaten) : store.players;
             for (size_t i = 0; i < m_shownPlayers.size(); ++i) {
                 auto const& p = m_shownPlayers[i];
                 int place = static_cast<int>(i) + 1;
@@ -1084,7 +1283,7 @@ class $modify(LimonSearchLayer, LevelSearchLayer) {
         btn->setID("limon-search-btn"_spr);
 
         auto winSize = CCDirector::get()->getWinSize();
-        CCPoint pos = {70.f, winSize.height - 23.f};
+        CCPoint pos = {24.f, winSize.height - 66.f};
         btn->setPosition(pos);
 
         auto menu = CCMenu::create();
@@ -1107,5 +1306,113 @@ class $modify(LimonSearchLayer, LevelSearchLayer) {
 
     void onOpenLimon(CCObject*) {
         LimonPopup::create()->show();
+    }
+};
+
+class $modify(LimonLevelInfoLayer, LevelInfoLayer) {
+    struct Fields {
+        async::TaskHolder<web::WebResponse> m_levelsTask;
+        async::TaskHolder<web::WebResponse> m_usersTask;
+        CCMenu* m_menu = nullptr;
+        std::string m_text = "Loading LDGD...";
+        Level m_ranked;
+        bool m_found = false;
+    };
+
+    bool init(GJGameLevel* level, bool challenge) {
+        if (!LevelInfoLayer::init(level, challenge)) return false;
+        if (level->m_stars.value() < 10 && level->m_demon.value() == 0) return true;
+
+        auto menu = CCMenu::create();
+        menu->setPosition({0, 0});
+        menu->setID("limon-rank-menu"_spr);
+        this->addChild(menu, 10);
+        m_fields->m_menu = menu;
+        this->showRank();
+
+        auto levelsReq = web::WebRequest();
+        m_fields->m_levelsTask.spawn(levelsReq.get(LEVELS_URL), [this](web::WebResponse res) {
+            auto json = res.json();
+            if (res.ok() && json.isOk()) {
+                parseLevels(json.unwrap());
+                this->findRank();
+            } else {
+                m_fields->m_text = "LDGD unavailable";
+            }
+            this->showRank();
+        });
+        // Needed so the victor names in Level Details can open profiles.
+        auto usersReq = web::WebRequest();
+        m_fields->m_usersTask.spawn(usersReq.get(USERS_URL), [](web::WebResponse res) {
+            auto json = res.json();
+            if (res.ok() && json.isOk()) parseUsers(json.unwrap());
+        });
+        return true;
+    }
+
+    void findRank() {
+        auto id = fmt::format("{}", m_level->m_levelID.value());
+        for (auto const& l : Store::get().levels) {
+            bool sameId = l.levelId == id;
+            // Title + creator only for list entries without a numeric ID.
+            bool sameName = !isNumber(l.levelId) &&
+                keyOf(l.title) == keyOf(std::string(m_level->m_levelName)) &&
+                keyOf(l.creator) == keyOf(std::string(m_level->m_creatorName));
+            if (sameId || sameName) {
+                m_fields->m_ranked = l;
+                m_fields->m_found = true;
+                m_fields->m_text = fmt::format("#{}", l.rank);
+                return;
+            }
+        }
+        m_fields->m_text = "Not ranked/verified on LDGD";
+    }
+
+    void showRank() {
+        auto menu = m_fields->m_menu;
+        if (!menu || !m_starsLabel || !m_difficultySprite) return;
+        menu->removeAllChildren();
+
+        // bigFont draws "#" as the small "No" sign; tinted gold.
+        auto node = CCNode::create();
+        auto first = CCLabelBMFont::create(m_fields->m_text.c_str(),
+            m_fields->m_found ? "bigFont.fnt" : "goldFont.fnt");
+        first->setScale(m_fields->m_found ? 0.35f : 0.4f);
+        if (m_fields->m_found) first->setColor({255, 200, 40});
+        first->limitLabelWidth(95.f, first->getScale(), 0.2f);
+        float width = first->getScaledContentSize().width;
+        CCLabelBMFont* second = nullptr;
+        if (m_fields->m_found) {
+            second = CCLabelBMFont::create("on LDGD", "goldFont.fnt");
+            second->setScale(0.45f);
+            width += 4 + second->getScaledContentSize().width;
+        }
+        node->setContentSize({width, 14});
+        first->setAnchorPoint({0.f, 0.5f});
+        first->setPosition({0, 7});
+        node->addChild(first);
+        if (second) {
+            second->setAnchorPoint({1.f, 0.5f});
+            second->setPosition({width, 7});
+            node->addChild(second);
+        }
+
+        auto btn = CCMenuItemSpriteExtra::create(node, this, menu_selector(LimonLevelInfoLayer::onRank));
+        float y = m_starsLabel->getPositionY();
+        btn->setPosition({m_difficultySprite->getPositionX(), y - 14.f});
+        menu->addChild(btn);
+
+        // Push the orbs row down to make room.
+        if (m_orbsIcon) m_orbsIcon->setPositionY(y - 28.f);
+        if (m_orbsLabel) m_orbsLabel->setPositionY(y - 28.f);
+    }
+
+    void updateLabelValues() {
+        LevelInfoLayer::updateLabelValues();
+        this->showRank();
+    }
+
+    void onRank(CCObject*) {
+        if (m_fields->m_found) LevelDetailPopup::create(m_fields->m_ranked)->show();
     }
 };
