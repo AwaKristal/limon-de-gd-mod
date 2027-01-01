@@ -1230,15 +1230,9 @@ class LimonPopup : public Popup {
             // 40 x 40 is the button texture's own size, so its corners are not squashed.
             auto face = CCScale9Sprite::create(m_pickingSearch ? "GJ_button_02.png" : "GJ_button_01.png");
             face->setContentSize({40, 40});
-            auto bar = [face](CCPoint pos, float w, float h, ccColor4B color) {
-                auto layer = CCLayerColor::create(color, w, h);
-                layer->setPosition(pos);
-                face->addChild(layer);
-            };
-            bar({9, 15}, 22, 10, {0, 0, 0, 255});
-            bar({15, 9}, 10, 22, {0, 0, 0, 255});
-            bar({11, 17}, 18, 6, {255, 255, 255, 255});
-            bar({17, 11}, 6, 18, {255, 255, 255, 255});
+            auto plus = CCLabelBMFont::create("+", "bigFont.fnt");
+            plus->setPosition({20.5f, 22}); // the font glyph sits slightly low
+            face->addChild(plus);
             face->setScale(0.525f); // 21 x 21, as tall as the filter buttons
             auto holder = CCNode::create();
             holder->setContentSize({21, 21});
