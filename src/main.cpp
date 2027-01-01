@@ -1177,7 +1177,7 @@ class LimonPopup : public Popup {
         else if (number.starts_with("#")) number = number.substr(1);
         if (isNumber(number)) return utils::numFromString<int>(number).unwrapOr(-1) == place;
         for (auto const& t : texts) {
-            if (keyOf(t).find(m_query) != std::string::npos) return true;
+            if (keyOf(t).starts_with(m_query)) return true;
         }
         return false;
     }
@@ -1209,7 +1209,7 @@ class LimonPopup : public Popup {
             for (size_t i = 0; i < store.levels.size(); ++i) {
                 auto const& l = store.levels[i];
                 if (m_filter > 0 && l.rank > m_filter) continue;
-                if (!this->matches(l.rank, {l.title, l.creator, l.verifier})) continue;
+                if (!this->matches(l.rank, {l.title})) continue;
                 auto sub = fmt::format("By: {}", l.creator);
                 if (!l.tier.empty()) sub += fmt::format("  -  Tier {}", l.tier);
                 rows.push_back({fmt::format("#{} {}", l.rank, l.title), sub,
@@ -1229,7 +1229,7 @@ class LimonPopup : public Popup {
                                    : fmt::format("{} pts", p.totalPoints),
                         place <= 3 ? place : 0, tag});
                 } else {
-                    if (!m_query.empty() && keyOf(p.username).find(m_query) == std::string::npos) continue;
+                    if (!keyOf(p.username).starts_with(m_query)) continue;
                     rows.push_back({p.username,
                         fmt::format("{} beaten  -  {} records", p.beaten.size(), p.progress.size()),
                         "", 0, tag});
