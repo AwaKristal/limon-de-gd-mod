@@ -1487,7 +1487,7 @@ class $modify(LimonLevelInfoLayer, LevelInfoLayer) {
         async::TaskHolder<web::WebResponse> m_levelsTask;
         async::TaskHolder<web::WebResponse> m_usersTask;
         CCMenu* m_menu = nullptr;
-        std::string m_text = "Loading LDGD...";
+        std::string m_text;
         Level m_ranked;
         bool m_found = false;
     };
@@ -1509,8 +1509,6 @@ class $modify(LimonLevelInfoLayer, LevelInfoLayer) {
             if (res.ok() && json.isOk()) {
                 parseLevels(json.unwrap());
                 this->findRank();
-            } else {
-                m_fields->m_text = "LDGD unavailable";
             }
             this->showRank();
         });
@@ -1538,46 +1536,53 @@ class $modify(LimonLevelInfoLayer, LevelInfoLayer) {
                 return;
             }
         }
-        m_fields->m_text = "Not ranked/verified on LDGD";
     }
 
     void showRank() {
         auto menu = m_fields->m_menu;
         if (!menu || !m_starsLabel || !m_difficultySprite) return;
         menu->removeAllChildren();
+        // Levels that are not on the list show nothing.
+        if (!m_fields->m_found) return;
 
         // bigFont draws "#" as the small "No" sign; tinted gold.
+        auto first = CCLabelBMFont::create(m_fields->m_text.c_str(), "bigFont.fnt");
+        first->setColor({255, 200, 40});
+        first->limitLabelWidth(40.f, 0.35f, 0.2f);
+        auto second = CCLabelBMFont::create("on LDGD", "goldFont.fnt");
+        second->setScale(0.45f);
+        float width = first->getScaledContentSize().width + 4 + second->getScaledContentSize().width;
+
         auto node = CCNode::create();
-        auto first = CCLabelBMFont::create(m_fields->m_text.c_str(),
-            m_fields->m_found ? "bigFont.fnt" : "goldFont.fnt");
-        first->setScale(m_fields->m_found ? 0.35f : 0.4f);
-        if (m_fields->m_found) first->setColor({255, 200, 40});
-        first->limitLabelWidth(95.f, first->getScale(), 0.2f);
-        float width = first->getScaledContentSize().width;
-        CCLabelBMFont* second = nullptr;
-        if (m_fields->m_found) {
-            second = CCLabelBMFont::create("on LDGD", "goldFont.fnt");
-            second->setScale(0.45f);
-            width += 4 + second->getScaledContentSize().width;
-        }
         node->setContentSize({width, 14});
         first->setAnchorPoint({0.f, 0.5f});
         first->setPosition({0, 7});
         node->addChild(first);
-        if (second) {
-            second->setAnchorPoint({1.f, 0.5f});
-            second->setPosition({width, 7});
-            node->addChild(second);
+        second->setAnchorPoint({1.f, 0.5f});
+        second->setPosition({width, 7});
+        node->addChild(second);
+
+        // With coins the text goes under them; without coins, under the stars.
+        float coinBottom = 0.f;
+        bool hasCoins = false;
+        if (m_coins) {
+            for (auto coin : CCArrayExt<CCNode*>(m_coins)) {
+                float bottom = coin->boundingBox().getMinY();
+                if (!hasCoins || bottom < coinBottom) coinBottom = bottom;
+                hasCoins = true;
+            }
         }
 
+        float starsY = m_starsLabel->getPositionY();
         auto btn = CCMenuItemSpriteExtra::create(node, this, menu_selector(LimonLevelInfoLayer::onRank));
-        float y = m_starsLabel->getPositionY();
-        btn->setPosition({m_difficultySprite->getPositionX(), y - 14.f});
+        btn->setPosition({m_difficultySprite->getPositionX(), hasCoins ? coinBottom - 9.f : starsY - 14.f});
         menu->addChild(btn);
 
-        // Push the orbs row down to make room.
-        if (m_orbsIcon) m_orbsIcon->setPositionY(y - 28.f);
-        if (m_orbsLabel) m_orbsLabel->setPositionY(y - 28.f);
+        if (!hasCoins) {
+            // Push the orbs row down to make room.
+            if (m_orbsIcon) m_orbsIcon->setPositionY(starsY - 28.f);
+            if (m_orbsLabel) m_orbsLabel->setPositionY(starsY - 28.f);
+        }
     }
 
     void updateLabelValues() {
