@@ -363,6 +363,29 @@ namespace {
         return data.unwrap();
     }
 
+    CCScale9Sprite* addPanel(CCNode* parent, CCSize size, CCPoint pos, ccColor3B color, GLubyte opacity) {
+        // Built at double size and scaled down so the corners stay small.
+        auto panel = CCScale9Sprite::create("square02b_001.png");
+        panel->setContentSize(size * 2.f);
+        panel->setScale(0.5f);
+        panel->setColor(color);
+        panel->setOpacity(opacity);
+        panel->setPosition(pos);
+        parent->addChild(panel);
+        return panel;
+    }
+
+    CCDrawNode* circle(float radius, ccColor4F color) {
+        CCPoint points[64];
+        for (int i = 0; i < 64; ++i) {
+            float angle = i * 6.2831853f / 64;
+            points[i] = ccp(std::cos(angle) * radius, std::sin(angle) * radius);
+        }
+        auto node = CCDrawNode::create();
+        node->drawPolygon(points, 64, color, 0.f, color);
+        return node;
+    }
+
     void addPager(CCNode* parent, CCMenu* menu, int page, int pages, CCPoint pos,
                   CCObject* target, SEL_MenuHandler selector, int prevTag, int nextTag) {
         if (pages <= 1) return;
@@ -815,6 +838,16 @@ class PlayerProfilePopup : public Popup {
 
     void put(CCNode* box, std::vector<uint8_t> data, float w, float h) {
         if (auto spr = spriteFrom(std::move(data), w, h)) {
+            if (box == m_avatarBox) {
+                // Fill the whole circle, cropping the longer side.
+                auto s = spr->getContentSize();
+                spr->setScale(std::max(w / s.width, h / s.height));
+                auto clip = CCClippingNode::create(circle(w / 2, {1.f, 1.f, 1.f, 1.f}));
+                clip->addChild(spr);
+                box->removeAllChildren();
+                box->addChild(clip);
+                return;
+            }
             box->removeAllChildren();
             box->addChild(spr);
         }
@@ -877,33 +910,43 @@ class PlayerProfilePopup : public Popup {
     }
 
     void buildShowcase() {
-        auto frame = CCLayerColor::create({0, 0, 0, 80}, 180, 180);
-        frame->setPosition({18, 20});
-        m_mainLayer->addChild(frame);
-        addLabel(m_mainLayer, "Showcase", "goldFont.fnt", 0.6f, 170, {108, 188});
+        addPanel(m_mainLayer, {184, 188}, {110, 112}, {0, 0, 0}, 90);
+        addLabel(m_mainLayer, "Showcase", "goldFont.fnt", 0.6f, 170, {110, 192});
 
         int pct = this->percentOf(m_player.showcaseTitle);
         if (m_player.showcaseTitle.empty() || pct == 0) {
-            addLabel(m_mainLayer, "No showcase yet", "bigFont.fnt", 0.4f, 165, {108, 110});
+            addLabel(m_mainLayer, "No showcase yet", "bigFont.fnt", 0.4f, 165, {110, 110});
             return;
         }
+        auto level = Store::get().findLevel(m_player.showcaseTitle);
+        ccColor3B border = level && level->rank <= 3 ? medalColor(level->rank) : ccColor3B{0, 0, 0};
+        addPanel(m_mainLayer, {170, 98}, {110, 133}, border, 255);
+
         m_showImageBox = CCNode::create();
-        m_showImageBox->setPosition({108, 130});
+        m_showImageBox->setPosition({110, 133});
         m_mainLayer->addChild(m_showImageBox, 1);
         addLabel(m_showImageBox, "No image", "bigFont.fnt", 0.35f, 150, {0, 0});
-        if (auto level = Store::get().findLevel(m_player.showcaseTitle)) {
+        if (level) {
             this->loadField(fmt::format(IMAGE_URL, level->doc), "img", m_showImageBox, 164.f, 92.f,
                 m_showTask, m_showFileTask, "");
         }
+
         auto menu = CCMenu::create();
         menu->setPosition({0, 0});
         m_mainLayer->addChild(menu, 10);
-        this->addLink(menu, m_player.showcaseTitle, 92, {72, 70}, m_player.showcaseTitle);
+        this->addLink(menu, m_player.showcaseTitle, 92, {74, 73}, m_player.showcaseTitle);
         addLabel(m_mainLayer, pct == 100 ? std::string("100% Beaten") : fmt::format("{}%", pct),
-            "goldFont.fnt", 0.4f, 66, {192, 70}, {1.f, 0.5f});
-        if (!m_player.showcaseNote.empty()) {
-            addLabel(m_mainLayer, m_player.showcaseNote, "bigFont.fnt", 0.32f, 166, {108, 45});
-        }
+            "goldFont.fnt", 0.42f, 68, {194, 73}, {1.f, 0.5f});
+
+        if (m_player.showcaseNote.empty()) return;
+        addPanel(m_mainLayer, {170, 40}, {110, 42}, {0, 0, 0}, 100);
+        // Wraps onto several lines, then shrinks if it still does not fit.
+        auto note = CCLabelBMFont::create(m_player.showcaseNote.c_str(), "bigFont.fnt",
+            160.f / 0.3f, kCCTextAlignmentCenter);
+        auto size = note->getContentSize();
+        note->setScale(std::min({0.3f, 162.f / std::max(size.width, 1.f), 36.f / std::max(size.height, 1.f)}));
+        note->setPosition({110, 42});
+        m_mainLayer->addChild(note, 1);
     }
 
     void showList() {
@@ -946,7 +989,14 @@ class PlayerProfilePopup : public Popup {
         m_avatarBox = CCNode::create();
         m_avatarBox->setPosition({48, 243});
         m_mainLayer->addChild(m_avatarBox, 1);
-        addLabel(m_avatarBox, "...", "bigFont.fnt", 0.5f, 50, {0, 0});
+        // Border rings sit behind the clipped picture.
+        auto ring = circle(28.5f, {0.f, 0.94f, 1.f, 1.f});
+        ring->setPosition({48, 243});
+        m_mainLayer->addChild(ring);
+        auto inner = circle(26.f, {0.04f, 0.05f, 0.1f, 1.f});
+        inner->setPosition({48, 243});
+        m_mainLayer->addChild(inner);
+        addLabel(m_avatarBox, "...", "bigFont.fnt", 0.5f, 40, {0, 0});
         this->loadField(fmt::format(AVATAR_URL, m_player.id), "avatarBase64", m_avatarBox, 52.f, 52.f,
             m_avatarTask, m_avatarFileTask, DEFAULT_AVATAR_URL);
 
@@ -1115,9 +1165,20 @@ class LimonPopup : public Popup {
     void buildOptions() {
         m_optionMenu->removeAllChildren();
         if (m_tab == 0) {
-            makeWideButton(m_optionMenu, "+", 20, {219, 212}, this,
-                menu_selector(LimonPopup::onSearchMenu),
-                m_pickingSearch ? "GJ_button_02.png" : "GJ_button_01.png", 0);
+            auto face = CCScale9Sprite::create(m_pickingSearch ? "GJ_button_02.png" : "GJ_button_01.png");
+            face->setContentSize({32, 32});
+            auto plus = CCLabelBMFont::create("+", "bigFont.fnt");
+            plus->setScale(0.8f);
+            plus->setPosition({16, 17});
+            face->addChild(plus);
+            face->setScale(0.56f); // 18 x 18 on screen
+            auto holder = CCNode::create();
+            holder->setContentSize({18, 18});
+            face->setPosition({9, 9});
+            holder->addChild(face);
+            auto button = CCMenuItemSpriteExtra::create(holder, this, menu_selector(LimonPopup::onSearchMenu));
+            button->setPosition({220, 212});
+            m_optionMenu->addChild(button);
         }
         if (m_tab == 0 && m_pickingSearch) {
             char const* names[4] = {"Name", "Creator", "Verifier", "Top #"};
