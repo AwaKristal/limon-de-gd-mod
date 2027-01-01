@@ -747,8 +747,8 @@ class LevelDetailPopup : public Popup {
         if (m_closeBtn) m_closeBtn->setPosition({14.f, size.height - 14.f});
         float cx = size.width / 2;
 
-        addLabel(m_mainLayer, "By: " + m_level.creator,
-            "bigFont.fnt", 0.42f, size.width - 40, {cx, 268});
+        this->addName("By: " + m_level.creator, 0.42f, size.width - 40, {cx, 268},
+            {130, 230, 255}, menu_selector(LevelDetailPopup::onCreator));
 
         this->loadImage();
 
@@ -837,6 +837,14 @@ class LevelDetailPopup : public Popup {
     void onPage(CCObject* sender) {
         m_page += sender->getTag() == 0 ? -1 : 1;
         this->showVictors();
+    }
+
+    // Same screen as the user search button in Search: the player's card,
+    // which opens their profile (green names included).
+    void onCreator(CCObject*) {
+        auto scene = LevelBrowserLayer::scene(
+            GJSearchObject::create(SearchType::Users, trim(m_level.creator)));
+        CCDirector::get()->pushScene(CCTransitionFade::create(0.5f, scene));
     }
 
     void onVerifier(CCObject*) { openProfile(m_level.verifier); }
